@@ -53,14 +53,16 @@ Aggiornato al 19 dicembre 2026. Da leggere per primo in una nuova chat.
 
 ## Prossimo passo concreto
 
-1. Sul PC di Michele (cartella `D:\Desktop\meteo-engine`): `uv sync`, `uv run pytest -q`, `uv run meteo import-history --start 2024-01-01` (se esce con codice 3 per il limite orario, rilanciare dopo un'ora: riprende da solo), poi `uv run meteo report`.
+1. Sul PC di Michele (cartella `D:\Desktop\meteo-engine`), dopo le variabili qui sotto: `git pull`, `uv sync`, `uv run pytest -q`, `uv run meteo import-history --start 2024-01-01` (se esce con codice 3 per il limite orario, rilanciare dopo un'ora: riprende da solo), poi `uv run meteo report`.
 2. Leggere `reports/completezza-perugia.md` e confrontare il formato reale delle risposte con le fixture sintetiche dei test (`tests/om_fixtures.py`); se diverso, correggere l'adattatore.
 3. Presentare il rapporto a Michele e chiedere l'ok per il passo 3.
 
 ## Cose da sapere
 
 - I download reali vanno fatti dal PC di Michele: dall'ambiente cloud l'IP è condiviso e il limite gratuito di Open-Meteo risulta già esaurito.
-- Sul PC: uv 0.14.0 installato il 19 dic 2026; installazione di Git avviata lo stesso giorno (verificare con `git --version`). Python del Microsoft Store non serve: uv gestisce Python 3.12.
+- Sul PC (19 dic 2026): Git 2.56.1 in `C:\Program Files\Git\cmd`, uv 0.14.0 in `C:\Users\Michele\.local\bin`, repository in `D:\Desktop\meteo-engine` con `.venv` pronto. uv non riesce a creare il collegamento a Python in AppData\Roaming: prima dei comandi impostare in PowerShell
+  `$env:Path = "C:\Users\Michele\.local\bin;C:\Program Files\Git\cmd;$env:Path"; $env:UV_PYTHON_INSTALL_DIR = "C:\Users\Michele\.uv-python"`
+  (la seconda variabile andrebbe resa permanente). Python del Microsoft Store non serve: uv gestisce Python 3.12.
 - L'ora di emissione delle previsioni storiche è ricostruita da cadenze **stimate** in `config/models.toml` (`issue_time_exact = false`): da confrontare con l'archivio proprio.
 - Le coordinate delle stazioni in `config/locations.toml` sono `verified = false` fino ai passi 3–4.
 - `data/` non è nel repository; va nel backup su disco esterno (A6).

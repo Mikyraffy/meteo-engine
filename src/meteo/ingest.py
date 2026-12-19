@@ -164,7 +164,7 @@ class Downloader:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{download_id}.json"
         path.write_bytes(body)
-        return str(path.relative_to(self.raw_dir.parent)), hashlib.sha256(body).hexdigest()
+        return path.relative_to(self.raw_dir.parent).as_posix(), hashlib.sha256(body).hexdigest()
 
     def _log_failure(self, download_id, request, started, http, message) -> None:
         self._log_row(download_id, request, started, self.wall_clock(), "error", http, 0, "", "", message)
