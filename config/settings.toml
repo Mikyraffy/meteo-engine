@@ -1,0 +1,17 @@
+# Impostazioni generali del motore.
+
+[storage]
+# Cartella dei dati, relativa alla radice del progetto. Non va nel repository.
+data_dir = "data"
+
+[parameters]
+# Parametri della prima versione (decisione D6).
+enabled = ["temperature_2m", "dew_point_2m", "precipitation", "wind_speed_10m",
+           "wind_direction_10m", "pressure_msl", "cloud_cover"]
+
+[open_meteo]
+# Limiti gratuiti (verificati il 2026-12-19) e margine di sicurezza del 20%.
+max_calls_per_minute = 600
+max_calls_per_hour = 5000
+max_calls_per_day = 10000
+safety_margin = 0.2

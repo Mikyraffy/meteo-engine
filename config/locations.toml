@@ -1,0 +1,103 @@
+# Località del sistema (decisione D2, Fase 1).
+#
+# Le coordinate e la quota sono quelle della STAZIONE DI VERIFICA, non del
+# centro abitato (decisione S1, Fase 2).
+#
+# Campo `verified`: false finché coordinate, quota e codice della stazione non
+# sono stati confrontati con i metadati ufficiali della fonte delle
+# osservazioni (passo 3 per Perugia, passo 4 per le altre).
+# Nessun valore viene inventato: dove non è ancora noto resta assente, e la
+# località non è attiva (`active = false`).
+
+[[location]]
+id = "perugia"
+name = "Perugia"
+station_name = "Perugia Sant'Egidio"
+station_icao = "LIRZ"
+station_source = "meteostat"
+latitude = 43.0959
+longitude = 12.5132
+elevation_m = 211
+verified = false
+active = true
+notes = "Coordinate approssimate dell'aeroporto, da confermare con i metadati Meteostat al passo 3."
+
+[[location]]
+id = "corciano"
+name = "Corciano (PG)"
+station_source = "regione_umbria"
+verified = false
+active = false
+notes = "Stazione della rete regionale Umbria da individuare al passo 4. LIRZ dista circa 20 km."
+
+[[location]]
+id = "milano"
+name = "Milano"
+station_name = "Milano Linate"
+station_icao = "LIML"
+station_source = "meteostat"
+verified = false
+active = false
+
+[[location]]
+id = "bolzano"
+name = "Bolzano"
+station_name = "Bolzano"
+station_icao = "LIPB"
+station_source = "meteostat"
+verified = false
+active = false
+
+[[location]]
+id = "venezia"
+name = "Venezia"
+station_name = "Venezia Tessera"
+station_icao = "LIPZ"
+station_source = "meteostat"
+verified = false
+active = false
+
+[[location]]
+id = "bologna"
+name = "Bologna"
+station_name = "Bologna Borgo Panigale"
+station_icao = "LIPE"
+station_source = "meteostat"
+verified = false
+active = false
+
+[[location]]
+id = "roma"
+name = "Roma"
+station_name = "Roma Ciampino"
+station_icao = "LIRA"
+station_source = "meteostat"
+verified = false
+active = false
+
+[[location]]
+id = "napoli"
+name = "Napoli"
+station_name = "Napoli Capodichino"
+station_icao = "LIRN"
+station_source = "meteostat"
+verified = false
+active = false
+
+[[location]]
+id = "bari"
+name = "Bari"
+station_name = "Bari Palese"
+station_icao = "LIBD"
+station_source = "meteostat"
+verified = false
+active = false
+
+[[location]]
+id = "palermo"
+name = "Palermo"
+station_name = "Palermo Punta Raisi"
+station_icao = "LICJ"
+station_source = "meteostat"
+verified = false
+active = false
