@@ -6,7 +6,7 @@ le osservazioni, corregge i bias, attribuisce pesi dinamici e produce una
 previsione con incertezza calibrata.
 
 La progettazione è nei documenti di Fase 1, 2 e 3 del progetto. Il codice
-segue l'ordine di sviluppo della Fase 3; questo è il **passo 1: fondamenta**.
+segue l'ordine di sviluppo della Fase 3. Stato: **passo 2** (previsioni Open-Meteo).
 
 ## Requisiti
 
@@ -19,7 +19,14 @@ segue l'ordine di sviluppo della Fase 3; questo è il **passo 1: fondamenta**.
 uv sync
 uv run pytest        # tutti i test
 uv run meteo check   # controlla configurazione e archivio
+uv run meteo import-history --start 2024-01-01   # storico Previous Runs (riprende se interrotto)
+uv run meteo update  # ultima corsa di ogni modello
+uv run meteo report  # rapporto di completezza in reports/
 ```
+
+L'import dello storico rispetta i limiti gratuiti di Open-Meteo con un margine
+del 20%. Se il limite viene raggiunto si ferma (codice di uscita 3): basta
+rilanciarlo il giorno dopo, riprende dai blocchi mancanti.
 
 ## Struttura
 
@@ -49,6 +56,12 @@ data/              archivio Parquet (non nel repository, va nel backup)
 | clock | VERIFIED (test) | non applicabile |
 | store | VERIFIED (test) | non applicabile |
 | runs | VERIFIED (test) | non applicabile |
+| sources/open_meteo | ACCEPTABLE: testato su risposte sintetiche, manca il confronto con risposte reali | non applicabile |
+| ingest | VERIFIED (test) | non applicabile |
+| report (completezza) | VERIFIED (test) | non applicabile |
+
+L'ora di emissione delle previsioni storiche è ricostruita dalla cadenza
+stimata delle corse (`config/models.toml`) e marcata come approssimata.
 
 Le coordinate delle stazioni in `config/locations.toml` sono marcate
 `verified = false` finché non vengono confermate con i metadati della fonte

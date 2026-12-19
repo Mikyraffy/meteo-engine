@@ -42,6 +42,8 @@ class Model:
     family: str
     open_meteo_id: str
     id_verified: bool
+    run_interval_hours: int
+    publication_delay_hours: float
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,12 @@ class Config:
     models: tuple[Model, ...]
     open_meteo: dict = field(default_factory=dict)
     hash: str = ""
+
+    def model(self, model_id: str) -> Model:
+        for m in self.models:
+            if m.id == model_id:
+                return m
+        raise ConfigError(f"Modello sconosciuto: {model_id}")
 
     def location(self, location_id: str) -> Location:
         for loc in self.locations:

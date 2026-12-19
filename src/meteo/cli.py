@@ -1,8 +1,7 @@
 """Riga di comando: ``meteo <comando>``.
 
-Al passo 1 sono disponibili solo i comandi di servizio. I comandi
-``update``, ``verify``, ``import-history`` e ``backtest`` arrivano ai passi
-successivi.
+Comandi disponibili: ``check``, ``import-history``, ``update``, ``report``.
+``verify`` e ``backtest`` arrivano ai passi successivi.
 """
 
 from __future__ import annotations
@@ -14,6 +13,10 @@ from pathlib import Path
 from . import __version__
 from .clock import Clock
 from .config import ConfigError, load_config
+from datetime import UTC, date, datetime
+
+from .ingest import CallBudget, Downloader, import_history, update_forecasts
+from .report import render_markdown
 from .runs import RunRegistry
 from .schema import TABLES
 from .store import Store
@@ -42,12 +45,76 @@ def cmd_check(args) -> int:
     return 0
 
 
+def _downloader(config, store) -> Downloader:
+    return Downloader(store=store, raw_dir=config.data_dir / "raw", budget=CallBudget.from_config(config))
+
+
+def _print_summary(summary) -> None:
+    print(f"Richieste eseguite: {summary.requests_done}, già scaricate: {summary.requests_skipped_cached}")
+    print(f"Righe scritte: {summary.rows_written}, in quarantena: {summary.quarantined}, fallite: {summary.failed}")
+    for msg in summary.messages:
+        print(f"  - {msg}")
+    if summary.stopped_for_quota:
+        print("Interrotto per il limite di chiamate: rilanciare più tardi, riprende da dove si è fermato.")
+
+
+def cmd_import_history(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.live()
+    with RunRegistry(store, config).run("import", clock):
+        summary = import_history(
+            config, store, clock, _downloader(config, store),
+            start=date.fromisoformat(args.start), end=date.fromisoformat(args.end),
+            location_ids=args.location or None, model_ids=args.model or None,
+        )
+    _print_summary(summary)
+    return 3 if summary.stopped_for_quota else 0
+
+
+def cmd_update(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.live()
+    with RunRegistry(store, config).run("live", clock):
+        summary = update_forecasts(config, store, clock, _downloader(config, store))
+    _print_summary(summary)
+    return 3 if summary.stopped_for_quota else 0
+
+
+def cmd_report(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.live()
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    for loc in ([config.location(args.location)] if args.location else config.active_locations):
+        text = render_markdown(store, clock, loc.id, datetime.now(UTC))
+        path = out_dir / f"completezza-{loc.id}.md"
+        path.write_text(text, encoding="utf-8")
+        print(f"Rapporto scritto: {path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="meteo", description="Motore meteo multi-modello")
     parser.add_argument("--root", help="Cartella del progetto (predefinita: quella corrente)")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("check", help="Controlla configurazione e archivio").set_defaults(func=cmd_check)
+
+    imp = sub.add_parser("import-history", help="Importa lo storico delle previsioni (Previous Runs)")
+    imp.add_argument("--start", default="2024-01-01")
+    imp.add_argument("--end", default=date.today().isoformat())
+    imp.add_argument("--location", action="append", help="Id località (ripetibile); predefinite: quelle attive")
+    imp.add_argument("--model", action="append", help="Id modello (ripetibile); predefiniti: tutti")
+    imp.set_defaults(func=cmd_import_history)
+
+    sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
+
+    rep = sub.add_parser("report", help="Rapporto di completezza delle previsioni")
+    rep.add_argument("--location")
+    rep.set_defaults(func=cmd_report)
     args = parser.parse_args(argv)
     try:
         return args.func(args)

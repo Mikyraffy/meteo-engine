@@ -1,8 +1,15 @@
 # Modelli del primo nucleo (decisione D5, Fase 1).
 #
 # `family` serve al tetto di peso per i modelli imparentati (decisione S4).
-# `open_meteo_id` è l'identificativo da usare nelle richieste: va confermato
-# sulla documentazione di Open-Meteo al passo 2 (`id_verified`).
+# `open_meteo_id` è l'identificativo da usare nelle richieste. `id_verified`
+# indica che è stato confermato nel codice sorgente di Open-Meteo
+# (ForecastapiController.swift, 19 dic 2026).
+#
+# `run_interval_hours` e `publication_delay_hours` sono STIME usate solo per
+# ricostruire l'ora di emissione e di disponibilità delle previsioni storiche,
+# per le quali Open-Meteo non dichiara la corsa esatta. Le righe così
+# ricostruite hanno issue_time_exact = false. Le stime vanno confrontate con
+# l'archivio proprio non appena sarà disponibile.
 # `history_start` resta assente finché non è misurato sui dati scaricati:
 # un modello entra nei pesi solo con almeno 2 anni di storico (D5).
 
@@ -12,7 +19,9 @@ name = "ECMWF IFS HRES"
 centre = "ECMWF"
 family = "ecmwf"
 open_meteo_id = "ecmwf_ifs"
-id_verified = false
+id_verified = true
+run_interval_hours = 6
+publication_delay_hours = 7
 
 [[model]]
 id = "ecmwf_aifs"
@@ -20,7 +29,9 @@ name = "ECMWF AIFS Single"
 centre = "ECMWF"
 family = "ecmwf"
 open_meteo_id = "ecmwf_aifs025_single"
-id_verified = false
+id_verified = true
+run_interval_hours = 6
+publication_delay_hours = 7
 
 [[model]]
 id = "gfs"
@@ -28,7 +39,9 @@ name = "NOAA GFS"
 centre = "NOAA"
 family = "gfs"
 open_meteo_id = "gfs_global"
-id_verified = false
+id_verified = true
+run_interval_hours = 6
+publication_delay_hours = 5
 
 [[model]]
 id = "icon_global"
@@ -36,7 +49,9 @@ name = "DWD ICON"
 centre = "DWD"
 family = "icon"
 open_meteo_id = "icon_global"
-id_verified = false
+id_verified = true
+run_interval_hours = 6
+publication_delay_hours = 4
 
 [[model]]
 id = "icon_eu"
@@ -44,7 +59,9 @@ name = "DWD ICON-EU"
 centre = "DWD"
 family = "icon"
 open_meteo_id = "icon_eu"
-id_verified = false
+id_verified = true
+run_interval_hours = 3
+publication_delay_hours = 4
 
 [[model]]
 id = "icon_2i"
@@ -52,7 +69,9 @@ name = "ItaliaMeteo ICON-2I"
 centre = "ItaliaMeteo-ARPAE"
 family = "icon"
 open_meteo_id = "italia_meteo_arpae_icon_2i"
-id_verified = false
+id_verified = true
+run_interval_hours = 12
+publication_delay_hours = 5
 
 [[model]]
 id = "gem"
@@ -60,7 +79,9 @@ name = "ECCC GEM"
 centre = "ECCC"
 family = "gem"
 open_meteo_id = "gem_global"
-id_verified = false
+id_verified = true
+run_interval_hours = 12
+publication_delay_hours = 5
 
 [[model]]
 id = "arpege"
@@ -68,7 +89,9 @@ name = "Météo-France ARPEGE"
 centre = "Météo-France"
 family = "meteofrance"
 open_meteo_id = "meteofrance_arpege_europe"
-id_verified = false
+id_verified = true
+run_interval_hours = 6
+publication_delay_hours = 5
 
 [[model]]
 id = "arome"
@@ -76,7 +99,9 @@ name = "Météo-France AROME"
 centre = "Météo-France"
 family = "meteofrance"
 open_meteo_id = "meteofrance_arome_france"
-id_verified = false
+id_verified = true
+run_interval_hours = 3
+publication_delay_hours = 3
 
 [[model]]
 id = "ukmo"
@@ -84,4 +109,6 @@ name = "UK Met Office"
 centre = "UKMO"
 family = "ukmo"
 open_meteo_id = "ukmo_global_deterministic_10km"
-id_verified = false
+id_verified = true
+run_interval_hours = 6
+publication_delay_hours = 6
