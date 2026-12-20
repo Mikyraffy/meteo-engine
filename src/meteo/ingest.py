@@ -514,7 +514,7 @@ def import_regional_rain(config: Config, store: Store, clock: Clock, fetcher: Fi
     columns = store._schema("observations").column_names
     written = store.write("observations", df[columns]).rows_written if len(df) else 0
     note = (f"doppioni identici {stats.exact_duplicates}, giorni in conflitto {stats.conflicting_days}, "
-            f"unità errate {stats.wrong_unit}, per stazione {stats.per_station}")
+            f"unità errate {stats.wrong_unit}, giorni letti per stazione {stats.per_station}")
     fetcher.complete("ok", written, note)
     summary.rows_written += written
     summary.messages.append(note)
