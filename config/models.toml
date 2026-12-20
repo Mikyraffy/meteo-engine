@@ -23,6 +23,21 @@ id_verified = true
 run_interval_hours = 6
 publication_delay_hours = 7
 
+# Decisione di Michele (20 dic 2026): serie separata dalla 9 km. A Perugia la
+# 9 km ha i giorni di anticipo 1-7 solo da ottobre 2025, la 0,25° dal 3 febbraio
+# 2024. Le due serie non vanno mai cucite; il tetto di famiglia (S4) evita di
+# contare ECMWF due volte. id verificato con richieste reali alla Previous Runs
+# API (20 dic 2026).
+[[model]]
+id = "ecmwf_ifs025"
+name = "ECMWF IFS 0.25°"
+centre = "ECMWF"
+family = "ecmwf"
+open_meteo_id = "ecmwf_ifs025"
+id_verified = true
+run_interval_hours = 6
+publication_delay_hours = 7
+
 [[model]]
 id = "ecmwf_aifs"
 name = "ECMWF AIFS Single"
