@@ -15,3 +15,11 @@ max_calls_per_minute = 600
 max_calls_per_hour = 5000
 max_calls_per_day = 10000
 safety_margin = 0.2
+
+[meteostat]
+# Osservazioni orarie (D3). Licenza CC BY 4.0 (verificata il 2026-12-20).
+# Meteostat pubblica i dati orari entro circa 24 ore: per lo storico
+# l'istante di disponibilità è stimato come ora di validità + questo ritardo.
+availability_delay_hours = 24
+# Primo anno da importare (inizio del periodo di avvio, S7).
+start_year = 2024

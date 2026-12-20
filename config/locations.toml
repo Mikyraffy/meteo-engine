@@ -15,12 +15,13 @@ name = "Perugia"
 station_name = "Perugia Sant'Egidio"
 station_icao = "LIRZ"
 station_source = "meteostat"
+station_id = "16181"
 latitude = 43.0959
 longitude = 12.5132
 elevation_m = 211
 verified = false
 active = true
-notes = "Coordinate approssimate dell'aeroporto, da confermare con i metadati Meteostat al passo 3."
+notes = "Meteostat 16181 (= WMO). Metadati Meteostat: 43.0833, 12.5, 208 m (arrotondati al primo d'arco). Coordinate qui: riferimento dell'aeroporto, da confermare con WMO OSCAR/Surface."
 
 [[location]]
 id = "corciano"

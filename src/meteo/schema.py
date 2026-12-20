@@ -104,6 +104,9 @@ OBSERVATIONS = TableSchema(
             ("variable", pa.string()),
             ("value", pa.float64()),
             ("unit", pa.string()),
+            # Origine del singolo valore dentro la fonte (es. metar, isd_lite):
+            # serve alla tracciabilità e a escludere i valori modellati.
+            ("origin", pa.string()),
             ("qc_flag", pa.string()),  # valid | suspect | invalid | unchecked
             ("qc_reason", pa.string()),
             ("available_time", TS),

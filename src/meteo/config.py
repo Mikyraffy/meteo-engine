@@ -31,6 +31,8 @@ class Location:
     elevation_m: float | None = None
     station_name: str | None = None
     station_icao: str | None = None
+    # Identificativo della stazione presso la fonte delle osservazioni.
+    station_id: str | None = None
     notes: str | None = None
 
 
@@ -54,6 +56,7 @@ class Config:
     locations: tuple[Location, ...]
     models: tuple[Model, ...]
     open_meteo: dict = field(default_factory=dict)
+    meteostat: dict = field(default_factory=dict)
     hash: str = ""
 
     def model(self, model_id: str) -> Model:
@@ -140,5 +143,6 @@ def load_config(root: Path | str) -> Config:
         locations=locations,
         models=models,
         open_meteo=dict(settings.get("open_meteo", {})),
+        meteostat=dict(settings.get("meteostat", {})),
         hash=config_hash(config_dir),
     )
