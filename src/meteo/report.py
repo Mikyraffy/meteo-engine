@@ -37,7 +37,12 @@ def completeness(store: Store, clock: Clock, location_id: str) -> pd.DataFrame:
         prima=("valid_time", "min"),
         ultima=("valid_time", "max"),
     ).reset_index()
-    span_hours = ((out["ultima"] - out["prima"]).dt.total_seconds() / 3600 + 1).round()
+    # La base è l'intero periodo coperto dal modello (qualsiasi variabile e
+    # giorno di anticipo), non lo span del singolo giorno di anticipo: così un
+    # giorno di anticipo che inizia tardi o ha buchi lunghi risulta incompleto.
+    model_span = df.groupby("model_id")["valid_time"].agg(inizio_modello="min", fine_modello="max")
+    out = out.join(model_span, on="model_id")
+    span_hours = ((out["fine_modello"] - out["inizio_modello"]).dt.total_seconds() / 3600 + 1).round()
     out["completezza_pct"] = (100 * out["ore"] / span_hours).round(1)
     return out
 
@@ -73,8 +78,9 @@ def render_markdown(store: Store, clock: Clock, location_id: str, generated: dat
     lines += [
         "## Copertura per modello (temperatura, giorni di anticipo 0-7)",
         "",
-        "Completezza = ore presenti / ore tra la prima e l'ultima. Un modello con orizzonte breve",
-        "non ha i giorni di anticipo più lunghi: è normale e non è un errore.",
+        "Completezza = ore presenti / ore dell'intero periodo del modello (dal primo all'ultimo",
+        "giorno con almeno un dato). Un modello con orizzonte breve non ha i giorni di anticipo",
+        "più lunghi: è normale e non è un errore.",
         "",
         "| Modello | Primo giorno | Ultimo giorno | " + " | ".join(f"G{d}" for d in range(8)) + " |",
         "| --- | --- | --- | " + " | ".join("---" for _ in range(8)) + " |",
@@ -85,8 +91,22 @@ def render_markdown(store: Store, clock: Clock, location_id: str, generated: dat
         for d in range(8):
             row = sub[sub["lead_day"] == d]
             cells.append(f"{row['completezza_pct'].iloc[0]:.0f}%" if len(row) else "-")
-        lines.append(f"| {model_id} | {_fmt_day(sub['prima'].min())} | {_fmt_day(sub['ultima'].max())} | "
-                     + " | ".join(cells) + " |")
+        lines.append(f"| {model_id} | {_fmt_day(sub['inizio_modello'].iloc[0])} | "
+                     f"{_fmt_day(sub['fine_modello'].iloc[0])} | " + " | ".join(cells) + " |")
+
+    lines += [
+        "",
+        "## Primo giorno con dati per giorno di anticipo (temperatura)",
+        "",
+        "| Modello | " + " | ".join(f"G{d}" for d in range(8)) + " |",
+        "| --- | " + " | ".join("---" for _ in range(8)) + " |",
+    ]
+    for model_id, sub in temp.groupby("model_id"):
+        cells = []
+        for d in range(8):
+            row = sub[sub["lead_day"] == d]
+            cells.append(_fmt_day(row["prima"].iloc[0]) if len(row) else "-")
+        lines.append(f"| {model_id} | " + " | ".join(cells) + " |")
 
     lines += ["", "## Variabili presenti per modello", "", "| Modello | Variabili |", "| --- | --- |"]
     for model_id, sub in comp.groupby("model_id"):
