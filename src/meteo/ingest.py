@@ -23,6 +23,7 @@ import requests
 
 from .clock import Clock
 from .config import Config
+from .sources import meteostat as ms
 from .sources import open_meteo as om
 from .store import Store
 
@@ -274,4 +275,186 @@ def update_forecasts(config: Config, store: Store, clock: Clock, downloader: Dow
                 summary.stopped_for_quota = True
                 summary.messages.append(str(exc))
                 return summary
+    return summary
+
+
+# -------------------------------------------------------------- observations
+@dataclass
+class ObservationSummary:
+    files_downloaded: int = 0
+    files_skipped_cached: int = 0
+    files_missing: int = 0
+    rows_written: int = 0
+    quarantined: int = 0
+    failed: int = 0
+    future_hours: int = 0
+    discarded_model: dict[str, int] = field(default_factory=dict)
+    discarded_other_source: dict[str, int] = field(default_factory=dict)
+    calm_direction: int = 0
+    messages: list[str] = field(default_factory=list)
+
+
+def _add_counts(target: dict[str, int], extra: dict[str, int]) -> None:
+    for k, v in extra.items():
+        target[k] = target.get(k, 0) + v
+
+
+@dataclass
+class FileFetcher:
+    """Scarica file interi (non JSON), salva il grezzo e registra il download."""
+
+    store: Store
+    raw_dir: Path
+    session: requests.Session = field(default_factory=requests.Session)
+    sleep: Callable[[float], None] = time.sleep
+    wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    retry_waits: tuple[float, ...] = RETRY_WAITS_SECONDS
+
+    def fetch(self, request, suffix: str) -> tuple[bytes | None, str, datetime, int | None]:
+        """Restituisce (contenuto, id, ora, stato HTTP). Contenuto None se la fonte risponde 404."""
+        download_id = uuid.uuid4().hex
+        started = self.wall_clock()
+        last_error = ""
+        for wait in (0, *self.retry_waits):
+            if wait:
+                self.sleep(wait)
+            try:
+                response = self.session.get(request.url, params=request.params, timeout=120)
+            except requests.RequestException as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+                continue
+            if response.status_code == 429 or response.status_code >= 500:
+                last_error = f"HTTP {response.status_code}"
+                continue
+            finished = self.wall_clock()
+            if response.status_code == 404:
+                self._pending = (download_id, request, started, finished, 404, "", "")
+                return None, download_id, finished, 404
+            if response.status_code != 200:
+                self._log_row(download_id, request, started, finished, "error", response.status_code,
+                              0, "", "", f"HTTP {response.status_code}")
+                raise DownloadFailed(f"HTTP {response.status_code}")
+            body = response.content
+            folder = self.raw_dir / request.source / finished.strftime("%Y-%m-%d")
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"{download_id}{suffix}"
+            path.write_bytes(body)
+            raw_path = path.relative_to(self.raw_dir.parent).as_posix()
+            self._pending = (download_id, request, started, finished, 200,
+                             hashlib.sha256(body).hexdigest(), raw_path)
+            return body, download_id, finished, 200
+        self._log_row(download_id, request, started, self.wall_clock(), "error", None, 0, "", "", last_error)
+        raise DownloadFailed(f"Fonte non raggiungibile dopo {len(self.retry_waits) + 1} tentativi: {last_error}")
+
+    def complete(self, status: str, rows: int, message: str = "") -> None:
+        download_id, request, started, finished, http, sha, raw_path = self._pending
+        self._log_row(download_id, request, started, finished, status, http, rows, sha, raw_path, message)
+        self._pending = None
+
+    def _log_row(self, download_id, request, started, finished, status, http, rows, sha, raw_path, message):
+        frame = pd.DataFrame([{
+            "download_id": download_id,
+            "source": request.source,
+            "request_hash": request_hash(request),
+            "request": json.dumps({"url": request.url, "params": request.params}, sort_keys=True),
+            "started_at": started,
+            "finished_at": finished,
+            "status": status,
+            "http_status": http,
+            "rows": rows,
+            "raw_sha256": sha,
+            "raw_path": raw_path,
+            "message": message,
+        }])
+        for col in ("started_at", "finished_at"):
+            frame[col] = pd.to_datetime(frame[col], utc=True)
+        frame["http_status"] = frame["http_status"].astype("Int32")
+        frame["rows"] = frame["rows"].astype("Int64")
+        self.store.write("download_log", frame)
+
+
+def _only_new_or_revised(store: Store, clock: Clock, df: pd.DataFrame) -> pd.DataFrame:
+    """Tiene le righe nuove e quelle con valore cambiato rispetto all'archivio.
+
+    Una revisione (es. ISD che sostituisce il METAR della stessa ora) si poteva
+    conoscere solo da quando è stata scaricata: la sua disponibilità è quindi
+    l'ora di download, non quella stimata. Così un backtest non vede in
+    anticipo correzioni arrivate dopo.
+    """
+    if df.empty:
+        return df
+    station = df["station_id"].iloc[0]
+    # Tutte le versioni più recenti, a prescindere dalla disponibilità: serve
+    # solo a riconoscere i doppioni, non entra in nessun calcolo.
+    horizon = Clock.at(max(clock.now, df["available_time"].max().to_pydatetime()))
+    old = store.read("observations", horizon, where={"source": ms.SOURCE, "station_id": station})
+    if old.empty:
+        return df
+    key = ["valid_time", "variable"]
+    merged = df.merge(old[key + ["value", "origin"]], on=key, how="left", suffixes=("", "_old"))
+    unchanged = (merged["value"] == merged["value_old"]) & (merged["origin"] == merged["origin_old"])
+    revised = merged["value_old"].notna() & ~unchanged
+    merged.loc[revised, "available_time"] = merged.loc[revised, ["available_time", "retrieved_time"]].max(axis=1)
+    return merged.loc[~unchanged, df.columns].reset_index(drop=True)
+
+
+def import_observations(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
+                        start_year: int | None = None,
+                        location_ids: list[str] | None = None) -> ObservationSummary:
+    """Importa le osservazioni Meteostat, un file per stazione e anno.
+
+    Gli anni chiusi già scaricati non si riscaricano; l'anno in corso sì,
+    perché Meteostat lo aggiorna ogni giorno (le nuove righe sono nuove
+    versioni, mai sovrascritture).
+    """
+    ms_cfg = config.meteostat
+    delay = float(ms_cfg["availability_delay_hours"])
+    start_year = start_year or int(ms_cfg["start_year"])
+    locations = [config.location(i) for i in location_ids] if location_ids else list(config.active_locations)
+    logdf = store.read("download_log", clock)
+    ok = logdf[logdf["status"] == "ok"]
+    last_ok = ok.groupby("request_hash")["finished_at"].max().to_dict() if len(ok) else {}
+    columns = store._schema("observations").column_names
+    summary = ObservationSummary()
+    for loc in locations:
+        if loc.station_source != ms.SOURCE:
+            continue
+        if not loc.station_id:
+            summary.messages.append(f"{loc.id}: station_id Meteostat mancante in locations.toml")
+            continue
+        for year in ms.years_to_fetch(start_year, clock.now):
+            request = ms.Request(station=loc.station_id, year=year, location_id=loc.id)
+            # Un anno si salta solo se è stato scaricato DOPO la sua chiusura.
+            fetched = last_ok.get(request_hash(request))
+            if fetched is not None and ms.is_complete_year(year, fetched.to_pydatetime(), delay):
+                summary.files_skipped_cached += 1
+                continue
+            try:
+                body, download_id, finished, http = fetcher.fetch(request, ".csv.gz")
+            except DownloadFailed as exc:
+                summary.failed += 1
+                summary.messages.append(f"{loc.id} {year}: {exc}")
+                continue
+            if body is None:
+                fetcher.complete("ok", 0, "nessun dato per questo anno (404)")
+                summary.files_missing += 1
+                continue
+            summary.files_downloaded += 1
+            try:
+                df, stats = ms.parse(body, request, clock.now, finished, download_id, delay)
+            except ms.MeteostatFormatError as exc:
+                fetcher.complete("quarantined", 0, str(exc))
+                summary.quarantined += 1
+                summary.messages.append(f"{loc.id} {year}: in quarantena: {exc}")
+                continue
+            df = _only_new_or_revised(store, clock, df)
+            written = store.write("observations", df[columns]).rows_written if len(df) else 0
+            note = (f"scartati MOSMIX {sum(stats.discarded_model.values())}, "
+                    f"ore future {stats.future_hours}")
+            fetcher.complete("ok", written, note)
+            summary.rows_written += written
+            summary.future_hours += stats.future_hours
+            summary.calm_direction += stats.calm_direction
+            _add_counts(summary.discarded_model, stats.discarded_model)
+            _add_counts(summary.discarded_other_source, stats.discarded_other_source)
     return summary

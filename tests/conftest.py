@@ -64,6 +64,7 @@ def observation_rows(valid: datetime, value: float, available: datetime, flag: s
         "variable": "temperature_2m",
         "value": value,
         "unit": "degC",
+        "origin": "metar",
         "qc_flag": flag,
         "qc_reason": "",
         "available_time": available,

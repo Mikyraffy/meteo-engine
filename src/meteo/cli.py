@@ -1,6 +1,7 @@
 """Riga di comando: ``meteo <comando>``.
 
-Comandi disponibili: ``check``, ``import-history``, ``update``, ``report``.
+Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
+``update``, ``report``.
 ``verify`` e ``backtest`` arrivano ai passi successivi.
 """
 
@@ -15,7 +16,7 @@ from .clock import Clock
 from .config import ConfigError, load_config
 from datetime import UTC, date, datetime
 
-from .ingest import CallBudget, Downloader, import_history, update_forecasts
+from .ingest import CallBudget, Downloader, FileFetcher, import_history, import_observations, update_forecasts
 from .report import render_markdown
 from .runs import RunRegistry
 from .schema import TABLES
@@ -72,6 +73,27 @@ def cmd_import_history(args) -> int:
     return 3 if summary.stopped_for_quota else 0
 
 
+def cmd_import_observations(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.live()
+    with RunRegistry(store, config).run("import", clock):
+        s = import_observations(
+            config, store, clock, FileFetcher(store=store, raw_dir=config.data_dir / "raw"),
+            start_year=args.start_year, location_ids=args.location or None,
+        )
+    print(f"File scaricati: {s.files_downloaded}, già aggiornati: {s.files_skipped_cached}, "
+          f"anni senza dati: {s.files_missing}")
+    print(f"Righe scritte: {s.rows_written}, in quarantena: {s.quarantined}, falliti: {s.failed}")
+    print(f"Scartati perché modellati (MOSMIX): {s.discarded_model or 'nessuno'}")
+    if s.discarded_other_source:
+        print(f"Scartati per origine sconosciuta: {s.discarded_other_source}")
+    print(f"Ore future scartate: {s.future_hours}; direzioni di calma omesse: {s.calm_direction}")
+    for msg in s.messages:
+        print(f"  - {msg}")
+    return 1 if s.failed else 0
+
+
 def cmd_update(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
@@ -109,6 +131,11 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--location", action="append", help="Id località (ripetibile); predefinite: quelle attive")
     imp.add_argument("--model", action="append", help="Id modello (ripetibile); predefiniti: tutti")
     imp.set_defaults(func=cmd_import_history)
+
+    obs = sub.add_parser("import-observations", help="Importa le osservazioni Meteostat")
+    obs.add_argument("--start-year", type=int)
+    obs.add_argument("--location", action="append")
+    obs.set_defaults(func=cmd_import_observations)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
 
