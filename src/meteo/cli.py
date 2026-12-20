@@ -1,7 +1,7 @@
 """Riga di comando: ``meteo <comando>``.
 
 Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
-``update``, ``report``.
+``import-rain``, ``import-metar``, ``update``, ``report``.
 ``verify`` e ``backtest`` arrivano ai passi successivi.
 """
 
@@ -16,7 +16,8 @@ from .clock import Clock
 from .config import ConfigError, load_config
 from datetime import UTC, date, datetime
 
-from .ingest import CallBudget, Downloader, FileFetcher, import_history, import_observations, update_forecasts
+from .ingest import (CallBudget, Downloader, FileFetcher, import_history, import_metar, import_observations,
+                     import_regional_rain, update_forecasts)
 from .report import render_markdown
 from .runs import RunRegistry
 from .schema import TABLES
@@ -94,6 +95,31 @@ def cmd_import_observations(args) -> int:
     return 1 if s.failed else 0
 
 
+def _run_obs_import(args, func, **kwargs) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.live()
+    fetcher = FileFetcher(store=store, raw_dir=config.data_dir / "raw")
+    fetcher.session.headers["User-Agent"] = f"meteo-engine/{__version__} (uso personale non commerciale)"
+    with RunRegistry(store, config).run("import", clock):
+        s = func(config, store, clock, fetcher, **kwargs)
+    print(f"File scaricati: {s.files_downloaded}, già aggiornati: {s.files_skipped_cached}, "
+          f"senza dati: {s.files_missing}")
+    print(f"Righe scritte: {s.rows_written}, in quarantena: {s.quarantined}, falliti: {s.failed}")
+    for msg in s.messages:
+        print(f"  - {msg}")
+    return 1 if s.failed else 0
+
+
+def cmd_import_rain(args) -> int:
+    return _run_obs_import(args, import_regional_rain, start_year=args.start_year)
+
+
+def cmd_import_metar(args) -> int:
+    start = date.fromisoformat(args.start) if args.start else None
+    return _run_obs_import(args, import_metar, start=start)
+
+
 def cmd_update(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
@@ -136,6 +162,14 @@ def main(argv: list[str] | None = None) -> int:
     obs.add_argument("--start-year", type=int)
     obs.add_argument("--location", action="append")
     obs.set_defaults(func=cmd_import_observations)
+
+    rain = sub.add_parser("import-rain", help="Importa la pioggia giornaliera della rete Umbria")
+    rain.add_argument("--start-year", type=int)
+    rain.set_defaults(func=cmd_import_rain)
+
+    met = sub.add_parser("import-metar", help="Importa i METAR da OGIMET (una richiesta al mese, con pause)")
+    met.add_argument("--start", help="Data di inizio AAAA-MM-GG (predefinita: settings.toml)")
+    met.set_defaults(func=cmd_import_metar)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
 

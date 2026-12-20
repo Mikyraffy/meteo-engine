@@ -9,7 +9,7 @@ from meteo.ingest import import_history
 
 def test_rapporto_completezza(config, store):
     dl = make_downloader(config, store, FakeSession())
-    import_history(config, store, Clock.at(NOW), dl, date(2025, 1, 1), date(2025, 1, 31), model_ids=["gfs"])
+    import_history(config, store, Clock.at(NOW), dl, date(2025, 1, 1), date(2025, 1, 31), location_ids=["perugia"], model_ids=["gfs"])
     comp = completeness(store, Clock.at(NOW), "perugia")
     temp = comp[(comp["variable"] == "temperature_2m") & (comp["lead_day"] == 1)]
     assert temp["completezza_pct"].iloc[0] == 100.0

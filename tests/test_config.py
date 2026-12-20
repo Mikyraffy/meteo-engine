@@ -5,8 +5,8 @@ from meteo.config import ConfigError, load_config
 
 def test_carica_la_configurazione_reale(config):
     assert config.location("perugia").active
-    assert [loc.id for loc in config.active_locations] == ["perugia"]
-    assert len(config.locations) == 10
+    assert [loc.id for loc in config.active_locations] == ["perugia", "perugia_pioggia"]
+    assert len(config.locations) == 11  # 10 località (D2) + punto di verifica pioggia di Perugia
     assert {m.family for m in config.models} >= {"ecmwf", "icon", "gfs"}
     assert "temperature_2m" in config.parameters
 

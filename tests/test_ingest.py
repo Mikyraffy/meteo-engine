@@ -55,7 +55,7 @@ def test_import_storico_e_ripresa(config, store):
     dl = make_downloader(config, store, session)
     clock = Clock.at(NOW)
     s = import_history(config, store, clock, dl, date(2025, 1, 1), date(2025, 2, 28),
-                       model_ids=["ecmwf_ifs", "gfs"])
+                       location_ids=["perugia"], model_ids=["ecmwf_ifs", "gfs"])
     assert s.requests_done == 4 and s.failed == 0 and s.quarantined == 0
     assert s.rows_written > 0
     log = store.read("download_log", clock)
@@ -63,7 +63,7 @@ def test_import_storico_e_ripresa(config, store):
     assert all(p.startswith("raw/open_meteo/") for p in log["raw_path"])
     # Seconda esecuzione: nulla da riscaricare.
     s2 = import_history(config, store, clock, dl, date(2025, 1, 1), date(2025, 2, 28),
-                        model_ids=["ecmwf_ifs", "gfs"])
+                        location_ids=["perugia"], model_ids=["ecmwf_ifs", "gfs"])
     assert s2.requests_done == 0 and s2.requests_skipped_cached == 4
     assert len(session.calls) == 4
 
@@ -71,14 +71,14 @@ def test_import_storico_e_ripresa(config, store):
 def test_storico_non_va_oltre_ieri(config, store):
     session = FakeSession()
     dl = make_downloader(config, store, session)
-    import_history(config, store, Clock.at(NOW), dl, date(2026, 12, 1), date(2027, 1, 31), model_ids=["gfs"])
+    import_history(config, store, Clock.at(NOW), dl, date(2026, 12, 1), date(2027, 1, 31), location_ids=["perugia"], model_ids=["gfs"])
     assert session.calls[-1][1]["end_date"] == "2026-12-18"
 
 
 def test_quota_esaurita_interrompe_senza_perdere_il_lavoro(config, store):
     session = FakeSession(script=["ok", "quota"])
     dl = make_downloader(config, store, session)
-    s = import_history(config, store, Clock.at(NOW), dl, date(2025, 1, 1), date(2025, 3, 31), model_ids=["gfs"])
+    s = import_history(config, store, Clock.at(NOW), dl, date(2025, 1, 1), date(2025, 3, 31), location_ids=["perugia"], model_ids=["gfs"])
     assert s.stopped_for_quota and s.requests_done == 1
     log = store.read("download_log", Clock.at(NOW))
     assert set(log["status"]) == {"ok", "error"}
@@ -87,14 +87,14 @@ def test_quota_esaurita_interrompe_senza_perdere_il_lavoro(config, store):
 def test_errore_server_ritentato(config, store):
     session = FakeSession(script=["500", "ok"])
     dl = make_downloader(config, store, session)
-    s = import_history(config, store, Clock.at(NOW), dl, date(2025, 1, 1), date(2025, 1, 31), model_ids=["gfs"])
+    s = import_history(config, store, Clock.at(NOW), dl, date(2025, 1, 1), date(2025, 1, 31), location_ids=["perugia"], model_ids=["gfs"])
     assert s.requests_done == 1 and len(session.calls) == 2
 
 
 def test_risposta_malformata_in_quarantena(config, store):
     session = FakeSession(script=["bad"])
     dl = make_downloader(config, store, session)
-    s = import_history(config, store, Clock.at(NOW), dl, date(2025, 1, 1), date(2025, 1, 31), model_ids=["gfs"])
+    s = import_history(config, store, Clock.at(NOW), dl, date(2025, 1, 1), date(2025, 1, 31), location_ids=["perugia"], model_ids=["gfs"])
     assert s.quarantined == 1 and s.rows_written == 0
     assert store.count("forecasts") == 0
     log = store.read("download_log", Clock.at(NOW))
@@ -117,7 +117,7 @@ def test_update_previsioni_correnti(config, store):
     session = FakeSession()
     dl = make_downloader(config, store, session)
     s = update_forecasts(config, store, Clock.at(NOW), dl)
-    assert s.requests_done == len(config.models)
+    assert s.requests_done == len(config.models) * len(config.active_locations)
     df = store.read("forecasts", Clock.at(NOW))
     assert (df["available_time"] == NOW).all()
     assert (df["lead_hours"] >= 0).all()
