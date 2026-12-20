@@ -23,3 +23,23 @@ safety_margin = 0.2
 availability_delay_hours = 24
 # Primo anno da importare (inizio del periodo di avvio, S7).
 start_year = 2024
+
+[regione_umbria]
+# Pioggia giornaliera dei pluviometri regionali (approvato il 2026-12-20).
+# Licenza CC BY. Solo accumuli di 24 ore: le 6 ore restano sospese.
+start_year = 2024
+# Ora di chiusura del giorno pluviometrico NON documentata dalla Regione.
+# STIMA: mezzanotte ora solare italiana = 23 UTC. Da confermare.
+day_end_utc_hour = 23
+# I dati di un mese risultano pubblicati verso metà del mese successivo
+# (file aggiornato il 14/12/2026 con dati fino al 30/11). STIMA prudente.
+publication_day = 15
+
+[ogimet]
+# METAR da OGIMET per vento, punto di rugiada e QNH (approvato il 2026-12-20)
+# dove Meteostat è incompleto. Server a banda limitata: una richiesta al mese
+# di dati e pause lunghe. Citare OGIMET (https://www.ogimet.com) come fonte.
+locations = ["perugia"]
+start_date = "2026-01-01"
+pause_seconds = 20
+availability_delay_hours = 1

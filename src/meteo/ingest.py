@@ -24,6 +24,8 @@ import requests
 from .clock import Clock
 from .config import Config
 from .sources import meteostat as ms
+from .sources import ogimet as og
+from .sources import umbria as um
 from .sources import open_meteo as om
 from .store import Store
 
@@ -373,7 +375,7 @@ class FileFetcher:
         self.store.write("download_log", frame)
 
 
-def _only_new_or_revised(store: Store, clock: Clock, df: pd.DataFrame) -> pd.DataFrame:
+def _only_new_or_revised(store: Store, clock: Clock, df: pd.DataFrame, source: str = ms.SOURCE) -> pd.DataFrame:
     """Tiene le righe nuove e quelle con valore cambiato rispetto all'archivio.
 
     Una revisione (es. ISD che sostituisce il METAR della stessa ora) si poteva
@@ -383,11 +385,14 @@ def _only_new_or_revised(store: Store, clock: Clock, df: pd.DataFrame) -> pd.Dat
     """
     if df.empty:
         return df
+    if df["station_id"].nunique() > 1:
+        return pd.concat([_only_new_or_revised(store, clock, part, source)
+                          for _, part in df.groupby("station_id")], ignore_index=True)
     station = df["station_id"].iloc[0]
     # Tutte le versioni più recenti, a prescindere dalla disponibilità: serve
     # solo a riconoscere i doppioni, non entra in nessun calcolo.
     horizon = Clock.at(max(clock.now, df["available_time"].max().to_pydatetime()))
-    old = store.read("observations", horizon, where={"source": ms.SOURCE, "station_id": station})
+    old = store.read("observations", horizon, where={"source": source, "station_id": station})
     if old.empty:
         return df
     key = ["valid_time", "variable"]
@@ -457,4 +462,114 @@ def import_observations(config: Config, store: Store, clock: Clock, fetcher: Fil
             summary.calm_direction += stats.calm_direction
             _add_counts(summary.discarded_model, stats.discarded_model)
             _add_counts(summary.discarded_other_source, stats.discarded_other_source)
+    return summary
+
+
+def _last_ok_downloads(store: Store, clock: Clock) -> dict:
+    logdf = store.read("download_log", clock)
+    ok = logdf[logdf["status"] == "ok"]
+    return ok.groupby("request_hash")["finished_at"].max().to_dict() if len(ok) else {}
+
+
+def import_regional_rain(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
+                         start_year: int | None = None) -> ObservationSummary:
+    """Pioggia giornaliera della rete Umbria per le stazioni configurate.
+
+    Si scarica il file storico completo (contiene anche l'anno in corso) e si
+    tengono solo le stazioni di ``locations.toml`` con station_source
+    ``regione_umbria``, attive o no: le osservazioni non costano richieste ai
+    modelli e servono anche ai confronti tra stazioni vicine.
+    """
+    cfg = config.regione_umbria
+    start_year = start_year or int(cfg["start_year"])
+    stations = {loc.station_id: loc.id for loc in config.locations
+                if loc.station_source == um.SOURCE and loc.station_id}
+    summary = ObservationSummary()
+    if not stations:
+        summary.messages.append("Nessuna stazione della rete Umbria configurata")
+        return summary
+    try:
+        meta, _, _, _ = fetcher.fetch(um.PackageRequest(), ".json")
+        fetcher.complete("ok", 0, "metadati CKAN")
+        url = um.resource_url(json.loads(meta or b"{}"))
+        body, download_id, finished, _ = fetcher.fetch(um.FileRequest(url), ".zip")
+    except (DownloadFailed, um.UmbriaFormatError, ValueError) as exc:
+        summary.failed += 1
+        summary.messages.append(f"rete Umbria: {exc}")
+        return summary
+    if body is None:
+        fetcher.complete("error", 0, "file storico non trovato (404)")
+        summary.failed += 1
+        return summary
+    summary.files_downloaded += 1
+    try:
+        df, stats = um.parse(body, stations, start_year, clock.now, finished, download_id,
+                             int(cfg["day_end_utc_hour"]), int(cfg["publication_day"]))
+    except um.UmbriaFormatError as exc:
+        fetcher.complete("quarantined", 0, str(exc))
+        summary.quarantined += 1
+        summary.messages.append(f"rete Umbria: in quarantena: {exc}")
+        return summary
+    df = _only_new_or_revised(store, clock, df, um.SOURCE)
+    columns = store._schema("observations").column_names
+    written = store.write("observations", df[columns]).rows_written if len(df) else 0
+    note = (f"doppioni identici {stats.exact_duplicates}, giorni in conflitto {stats.conflicting_days}, "
+            f"unità errate {stats.wrong_unit}, per stazione {stats.per_station}")
+    fetcher.complete("ok", written, note)
+    summary.rows_written += written
+    summary.messages.append(note)
+    return summary
+
+
+def import_metar(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
+                 start: date | None = None) -> ObservationSummary:
+    """METAR da OGIMET, un mese per richiesta, con pause lunghe tra le richieste."""
+    cfg = config.ogimet
+    start = start or date.fromisoformat(cfg["start_date"])
+    pause = float(cfg["pause_seconds"])
+    delay = float(cfg["availability_delay_hours"])
+    last_ok = _last_ok_downloads(store, clock)
+    columns = store._schema("observations").column_names
+    summary = ObservationSummary()
+    first_request = True
+    for loc_id in cfg["locations"]:
+        loc = config.location(loc_id)
+        if not loc.station_icao:
+            summary.messages.append(f"{loc.id}: codice ICAO mancante")
+            continue
+        for request in og.month_requests(loc.station_icao, loc.station_id or loc.station_icao, loc.id,
+                                         start, clock.now):
+            fetched = last_ok.get(request_hash(request))
+            month_closed_at = datetime.combine(request.end + timedelta(days=1), datetime.min.time(), UTC)
+            if fetched is not None and fetched.to_pydatetime() >= month_closed_at:
+                summary.files_skipped_cached += 1
+                continue
+            if not first_request:
+                fetcher.sleep(pause)  # rispetto per un server a banda limitata
+            first_request = False
+            try:
+                body, download_id, finished, _ = fetcher.fetch(request, ".txt")
+            except DownloadFailed as exc:
+                summary.failed += 1
+                summary.messages.append(f"{loc.id} {request.start:%Y-%m}: {exc}")
+                continue
+            if body is None:
+                fetcher.complete("ok", 0, "nessun dato (404)")
+                summary.files_missing += 1
+                continue
+            summary.files_downloaded += 1
+            try:
+                df, stats = og.parse(body, request, clock.now, finished, download_id, delay)
+            except og.OgimetFormatError as exc:
+                fetcher.complete("quarantined", 0, str(exc))
+                summary.quarantined += 1
+                summary.messages.append(f"{loc.id} {request.start:%Y-%m}: in quarantena: {exc}")
+                continue
+            df = _only_new_or_revised(store, clock, df, og.SOURCE)
+            written = store.write("observations", df[columns]).rows_written if len(df) else 0
+            note = (f"METAR {stats.metar}, SPECI saltati {stats.speci_skipped}, NIL {stats.nil_skipped}, "
+                    f"non decodificati {stats.undecoded}")
+            fetcher.complete("ok", written, note)
+            summary.rows_written += written
+            summary.calm_direction += stats.calm
     return summary
