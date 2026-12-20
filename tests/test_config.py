@@ -38,3 +38,10 @@ def test_id_duplicato_rifiutato(project):
 def test_localita_sconosciuta(config):
     with pytest.raises(ConfigError):
         config.location("atlantide")
+
+
+def test_ecmwf_025_serie_separata_stessa_famiglia(config):
+    models = {m.id: m for m in config.models}
+    assert models["ecmwf_ifs025"].open_meteo_id == "ecmwf_ifs025"
+    assert models["ecmwf_ifs025"].family == models["ecmwf_ifs"].family == "ecmwf"
+    assert models["ecmwf_ifs025"].open_meteo_id != models["ecmwf_ifs"].open_meteo_id

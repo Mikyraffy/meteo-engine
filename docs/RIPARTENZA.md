@@ -1,6 +1,6 @@
 # Punto di ripartenza
 
-Aggiornato al 19 dicembre 2026. Da leggere per primo in una nuova chat.
+Aggiornato al 20 dicembre 2026. Da leggere per primo in una nuova chat.
 
 ## Regole del progetto
 
@@ -36,12 +36,13 @@ Aggiornato al 19 dicembre 2026. Da leggere per primo in una nuova chat.
 - **S6** classi di affidabilità per quintili dell'intervallo calibrato; soglie fisse solo come fallback.
 - **S7** 2024 avvio, 2025 validazione, 2026 test chiuso, dal 2027 verifica in tempo reale.
 - **S8** pioggia verificata su accumuli 6 h e 24 h.
+- **E1** (20 dic) ECMWF IFS 0,25° (`ecmwf_ifs025`) aggiunto come serie separata, stessa famiglia `ecmwf`: copre i giorni 1-7 da febbraio 2024; la 9 km (`ecmwf_ifs`) ha i giorni 1-7 solo da ottobre 2025 ed entra nei pesi con 2 anni di storico. Mai cucire le due serie.
 - **A1** gira sul PC Windows di Michele. **A2** questo repository privato. **A3** Python 3.12 + uv. **A4** Utilità di pianificazione di Windows. **A5** richieste HTTP dirette (requests). **A6** backup su disco esterno. **A7** primi passi solo su Perugia.
 
 ## Ordine di sviluppo (Fase 4)
 
 1. ✅ Fondamenta: configurazione, store, orologio "adesso", registro esecuzioni, test anti-leakage.
-2. 🔶 Previsioni Open-Meteo: codice fatto e testato (49 test); **import reale dello storico di Perugia in corso sul PC di Michele**, poi rapporto di completezza.
+2. 🔶 Previsioni Open-Meteo: import storico di Perugia completo per i 10 modelli iniziali (20 dic 2026, 0 errori); rapporto di completezza corretto (base = intero periodo del modello). Manca l'import di `ecmwf_ifs025`.
 3. Osservazioni Meteostat, controllo qualità, coppie, metriche per modello a Perugia; verifica coordinate della stazione LIRZ.
 4. Tutte le 10 località; stazione regionale per Corciano.
 5. Correzione del bias e primo backtesting sul 2025.
@@ -53,9 +54,17 @@ Aggiornato al 19 dicembre 2026. Da leggere per primo in una nuova chat.
 
 ## Prossimo passo concreto
 
-1. Sul PC di Michele (cartella `D:\Desktop\meteo-engine`), dopo le variabili qui sotto: `git pull`, `uv sync`, `uv run pytest -q`, `uv run meteo import-history --start 2024-01-01` (se esce con codice 3 per il limite orario, rilanciare dopo un'ora: riprende da solo), poi `uv run meteo report`.
-2. Leggere `reports/completezza-perugia.md` e confrontare il formato reale delle risposte con le fixture sintetiche dei test (`tests/om_fixtures.py`); se diverso, correggere l'adattatore.
-3. Presentare il rapporto a Michele e chiedere l'ok per il passo 3.
+1. Sul PC di Michele, dopo le variabili qui sotto: `git pull`, `uv run pytest -q`, `uv run meteo import-history --start 2024-01-01 --model ecmwf_ifs025`, poi `uv run meteo report`.
+2. Presentare a Michele il rapporto aggiornato e chiedere l'ok per il passo 3.
+
+## Risultati dell'import (20 dic 2026)
+
+- Completi su tutto il periodo: gfs, gem, icon_global, icon_eu, arpege, arome.
+- ecmwf_ifs: giorni 1-7 solo da ottobre 2025, buchi a marzo-aprile 2026 (nulli già nella risposta di Open-Meteo).
+- ukmo: giorni 1-6 completi solo ott 2025-mar 2026 e lug-dic 2026 (circa 12 mesi).
+- ecmwf_aifs dal 2025-02, icon_2i dal 2025-04.
+- Valori anomali: pioggia lievemente negativa (fino a -0,8 mm) su arome, arpege, aifs, icon_2i; nuvolosità GFS tra -1% e 101% (gen-giu 2024). Da gestire nel controllo qualità del passo 3.
+- Formato JSON reale coerente con le fixture dei test.
 
 ## Cose da sapere
 
