@@ -1,7 +1,7 @@
 """Riga di comando: ``meteo <comando>``.
 
 Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
-``import-rain``, ``import-metar``, ``update``, ``report``.
+``import-rain``, ``import-metar``, ``qc``, ``update``, ``report``.
 ``verify`` e ``backtest`` arrivano ai passi successivi.
 """
 
@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime
 
 from .ingest import (CallBudget, Downloader, FileFetcher, import_history, import_metar, import_observations,
                      import_regional_rain, update_forecasts)
+from .qc import run_qc
 from .report import render_markdown
 from .runs import RunRegistry
 from .schema import TABLES
@@ -120,6 +121,23 @@ def cmd_import_metar(args) -> int:
     return _run_obs_import(args, import_metar, start=start)
 
 
+def cmd_qc(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.live()
+    with RunRegistry(store, config).run("maintenance", clock):
+        s = run_qc(config, store, clock)
+    print(f"Regole: {config.qc['version']}. Osservazioni controllate: {s.rows_checked}, "
+          f"etichette nuove o cambiate: {s.rows_written}")
+    for key, n in sorted(s.counts.items()):
+        print(f"  - {key}: {n}")
+    if s.reasons:
+        print("Motivi (sospetti e non validi):")
+        for text, n in s.reasons.items():
+            print(f"  - {text}: {n}")
+    return 0
+
+
 def cmd_update(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
@@ -170,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
     met = sub.add_parser("import-metar", help="Importa i METAR da OGIMET (una richiesta al mese, con pause)")
     met.add_argument("--start", help="Data di inizio AAAA-MM-GG (predefinita: settings.toml)")
     met.set_defaults(func=cmd_import_metar)
+
+    sub.add_parser("qc", help="Controllo qualità delle osservazioni (regole in settings.toml)").set_defaults(func=cmd_qc)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
 

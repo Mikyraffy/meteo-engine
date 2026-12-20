@@ -59,6 +59,7 @@ class Config:
     meteostat: dict = field(default_factory=dict)
     regione_umbria: dict = field(default_factory=dict)
     ogimet: dict = field(default_factory=dict)
+    qc: dict = field(default_factory=dict)
     hash: str = ""
 
     def model(self, model_id: str) -> Model:
@@ -148,5 +149,6 @@ def load_config(root: Path | str) -> Config:
         meteostat=dict(settings.get("meteostat", {})),
         regione_umbria=dict(settings.get("regione_umbria", {})),
         ogimet=dict(settings.get("ogimet", {})),
+        qc=dict(settings.get("qc", {})),
         hash=config_hash(config_dir),
     )

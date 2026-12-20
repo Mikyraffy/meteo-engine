@@ -30,6 +30,9 @@ import pandas as pd
 SOURCE = "meteostat"
 URL_TEMPLATE = "https://data.meteostat.net/hourly/{year}/{station}.csv.gz"
 OBSERVED_SOURCES = frozenset({"isd_lite", "metar"})
+# Versione della lettura: cambia quando cambia il modo di interpretare i file,
+# così gli anni già scaricati vengono riletti (2: pres -> pressure_qnh).
+ADAPTER_VERSION = 2
 
 # colonna Meteostat -> (variabile interna, unità interna, fattore)
 VARIABLES = {
@@ -38,7 +41,9 @@ VARIABLES = {
     "prcp": ("precipitation", "mm", 1.0),
     "wspd": ("wind_speed_10m", "m/s", 1 / 3.6),  # Meteostat: km/h
     "wdir": ("wind_direction_10m", "deg", 1.0),
-    "pres": ("pressure_msl", "hPa", 1.0),
+    # A Perugia è il QNH del METAR (coincide con OGIMET nel 99,5% delle ore),
+    # non la pressione al livello del mare dei modelli.
+    "pres": ("pressure_qnh", "hPa", 1.0),
     "cldc": ("cloud_cover_oktas", "okta", 1.0),  # ottavi: nessuna conversione arbitraria
 }
 TIME_COLUMNS = ("year", "month", "day", "hour")
@@ -64,7 +69,7 @@ class Request:
         return {}
 
     def key(self) -> tuple:
-        return (self.url, ())
+        return (self.url, (("adapter_version", str(ADAPTER_VERSION)),))
 
 
 @dataclass

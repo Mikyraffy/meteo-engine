@@ -43,3 +43,44 @@ locations = ["perugia"]
 start_date = "2026-01-01"
 pause_seconds = 20
 availability_delay_hours = 1
+
+[qc]
+# Regole di controllo qualità v1 (approvate da Michele il 2026-12-20).
+# Non modificano mai i valori: assegnano valid / suspect / invalid.
+version = "qc-v1"
+# Le etichette diventano disponibili dopo questa finestra (salto e
+# persistenza guardano anche le ore successive).
+window_hours = 24
+dew_point_tolerance_c = 1.0
+
+[qc.limits]
+temperature_2m = [-40.0, 50.0]
+dew_point_2m = [-60.0, 35.0]
+relative_humidity_2m = [1.0, 100.0]
+pressure_msl = [940.0, 1060.0]
+pressure_qnh = [940.0, 1060.0]
+wind_speed_10m = [0.0, 60.0]
+wind_direction_10m = [0.0, 360.0]
+precipitation_24h = [0.0, 400.0]
+cloud_cover_oktas = [0.0, 8.0]
+
+[qc.step_per_hour]
+temperature_2m = 10.0
+pressure_qnh = 6.0
+
+[qc.persistence.temperature_2m]
+hours = 24
+
+[qc.persistence.wind_speed_10m]
+hours = 12
+nonzero_only = true
+
+[qc.cross_source]
+hourly_source = "meteostat"
+metar_source = "ogimet_metar"
+# Meteostat usa il bollettino delle :20 (verificato su gen-mar 2026).
+metar_minute = 20
+
+[qc.cross_source.limits]
+temperature_2m = 2.0
+wind_speed_10m = 3.0
