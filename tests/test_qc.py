@@ -75,6 +75,14 @@ def test_confronto_tra_fonti(config):
     assert out["qc_flag"].tolist() == ["suspect", "suspect", "valid"]
 
 
+def test_confronto_con_il_metar_delle_50(config):
+    # Meteostat alle 13 = METAR delle 12:50; quello delle 13:20 è già cambiato: nessun allarme.
+    out = flags(obs([("meteostat", h(13), "temperature_2m", 11.0),
+                     ("ogimet_metar", h(12) + pd.Timedelta(minutes=50), "temperature_2m", 11.0),
+                     ("ogimet_metar", h(13) + pd.Timedelta(minutes=20), "temperature_2m", 14.0)]), config.qc)
+    assert set(out["qc_flag"]) == {"valid"}
+
+
 def test_pressione_meteostat_storica_non_valida(config):
     out = flags(obs([("meteostat", h(0), "pressure_msl", 1015.0),
                      ("meteostat", h(0), "pressure_qnh", 1015.0)]), config.qc)
