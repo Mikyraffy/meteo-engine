@@ -124,21 +124,32 @@ def check(obs: pd.DataFrame, rules: dict) -> pd.DataFrame:
         flag = _worse(flag, "suspect", m)
         reason = _add_reason(reason, m, f"{variable} costante per {hours} ore o più")
 
-    # 5. Confronto tra fonti nella stessa ora (Meteostat ora H, METAR delle H:20)
+    # 5. Confronto tra fonti nella stessa ora. Meteostat attribuisce all'ora H
+    # un METAR delle H:20 oppure delle (H-1):50 (da metà novembre 2026 usa il
+    # secondo): si segnala solo se ENTRAMBI i candidati differiscono oltre la
+    # soglia; il METAR segnalato è il più vicino in valore.
     xs = rules["cross_source"]
     for variable, limit in xs["limits"].items():
         a = df[(df["source"] == xs["hourly_source"]) & (df["variable"] == variable) & usable]
         b = df[(df["source"] == xs["metar_source"]) & (df["variable"] == variable) & usable]
         if a.empty or b.empty:
             continue
-        b = b[b["valid_time"].dt.minute == xs["metar_minute"]]
-        b_hour = b.assign(hour=b["valid_time"].dt.floor("h"))
-        merged = a.reset_index().merge(b_hour.reset_index(), left_on=["station_id", "valid_time"],
+        candidates = []
+        for minute in xs["metar_minutes"]:
+            bm = b[b["valid_time"].dt.minute == minute]
+            hour = bm["valid_time"].dt.floor("h") + (pd.Timedelta(hours=1) if minute >= 30 else pd.Timedelta(0))
+            candidates.append(bm.assign(hour=hour))
+        cand = pd.concat(candidates)
+        merged = a.reset_index().merge(cand.reset_index(), left_on=["station_id", "valid_time"],
                                        right_on=["station_id", "hour"], suffixes=("_a", "_b"))
-        diff = (merged["value_a"] - merged["value_b"]).abs() > limit
+        if merged.empty:
+            continue
+        merged["diff"] = (merged["value_a"] - merged["value_b"]).abs()
+        best = merged.loc[merged.groupby("index_a")["diff"].idxmin()]
+        bad = best[best["diff"] > limit]
         m = pd.Series(False, index=df.index)
-        m[merged.loc[diff, "index_a"]] = True
-        m[merged.loc[diff, "index_b"]] = True
+        m[bad["index_a"]] = True
+        m[bad["index_b"]] = True
         flag = _worse(flag, "suspect", m)
         reason = _add_reason(reason, m, f"{variable}: Meteostat e METAR differiscono di oltre {limit}")
 
@@ -162,8 +173,8 @@ def run_qc(config: Config, store: Store, clock: Clock) -> QcSummary:
         new["ingested_at"] = pd.Timestamp(clock.now)
         result = store.write("observations", new[store._schema("observations").column_names])
         summary.rows_written = result.rows_written
-    summary.counts = checked.groupby(["variable", "qc_flag"]).size().rename(
-        lambda k: f"{k[0]}:{k[1]}").to_dict()
+    summary.counts = {f"{src} {var}: {flag}": int(n) for (src, var, flag), n
+                      in checked.groupby(["source", "variable", "qc_flag"]).size().items()}
     reasons = checked.loc[checked["qc_flag"] != "valid", "qc_reason"].str.split("; ").explode()
     summary.reasons = reasons.str.replace(f"^{rules['version']}: ", "", regex=True).value_counts().to_dict()
     return summary

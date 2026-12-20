@@ -78,8 +78,9 @@ nonzero_only = true
 [qc.cross_source]
 hourly_source = "meteostat"
 metar_source = "ogimet_metar"
-# Meteostat usa il bollettino delle :20 (verificato su gen-mar 2026).
-metar_minute = 20
+# Meteostat attribuisce all'ora H il METAR delle H:20 (fino a ottobre 2026)
+# o delle (H-1):50 (da metà novembre 2026): si confrontano entrambi.
+metar_minutes = [20, 50]
 
 [qc.cross_source.limits]
 temperature_2m = 2.0
