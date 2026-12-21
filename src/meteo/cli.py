@@ -1,7 +1,7 @@
 """Riga di comando: ``meteo <comando>``.
 
 Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
-``import-rain``, ``import-metar``, ``qc``, ``update``, ``report``.
+``import-rain``, ``import-metar``, ``qc``, ``verify``, ``update``, ``report``.
 ``verify`` e ``backtest`` arrivano ai passi successivi.
 """
 
@@ -19,6 +19,8 @@ from datetime import UTC, date, datetime
 from .ingest import (CallBudget, Downloader, FileFetcher, import_history, import_metar, import_observations,
                      import_regional_rain, update_forecasts)
 from .qc import run_qc
+from .verify import ClosedPeriodError, verify
+from .verify import render_markdown as render_verification
 from .report import render_markdown
 from .runs import RunRegistry
 from .schema import TABLES
@@ -138,6 +140,26 @@ def cmd_qc(args) -> int:
     return 0
 
 
+def cmd_verify(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.live()
+    start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    try:
+        with RunRegistry(store, config).run("maintenance", clock):
+            res = verify(config, store, clock, start, end)
+    except ClosedPeriodError as exc:
+        print(f"Rifiutato: {exc}", file=sys.stderr)
+        return 4
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    path = out_dir / f"verifica-perugia-{start:%Y%m%d}-{end:%Y%m%d}.md"
+    path.write_text(render_verification(res, datetime.now(UTC)), encoding="utf-8")
+    print(f"Rapporto scritto: {path}")
+    return 0
+
+
 def cmd_update(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
@@ -190,6 +212,11 @@ def main(argv: list[str] | None = None) -> int:
     met.set_defaults(func=cmd_import_metar)
 
     sub.add_parser("qc", help="Controllo qualità delle osservazioni (regole in settings.toml)").set_defaults(func=cmd_qc)
+
+    ver = sub.add_parser("verify", help="Metriche dei modelli contro le osservazioni (solo periodi aperti)")
+    ver.add_argument("--start", default="2024-01-01")
+    ver.add_argument("--end", default="2025-01-01", help="Esclusa")
+    ver.set_defaults(func=cmd_verify)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
 
