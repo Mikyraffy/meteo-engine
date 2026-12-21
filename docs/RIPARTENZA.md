@@ -1,6 +1,6 @@
 # Punto di ripartenza
 
-Aggiornato al 20 dicembre 2026. Da leggere per primo in una nuova chat.
+Aggiornato al 21 dicembre 2026. Da leggere per primo in una nuova chat.
 
 ## Regole del progetto
 
@@ -38,13 +38,14 @@ Aggiornato al 20 dicembre 2026. Da leggere per primo in una nuova chat.
 - **S8** pioggia verificata su accumuli 6 h e 24 h.
 - **E1** (20 dic) ECMWF IFS 0,25° (`ecmwf_ifs025`) aggiunto come serie separata, stessa famiglia `ecmwf`: copre i giorni 1-7 da febbraio 2024; la 9 km (`ecmwf_ifs`) ha i giorni 1-7 solo da ottobre 2025 ed entra nei pesi con 2 anni di storico. Mai cucire le due serie.
 - **E2** (21 dic) Pioggia GFS oltre 120 h esclusa da metriche e pesi: dal giorno 5 i blocchi di 3 ore risultano divisi per 3 troppo spesso (totali circa un terzo del dovuto, probabile problema a monte su Open-Meteo). Regola in `config/settings.toml` `[[verification.exclude]]`; i dati restano in archivio, nulla viene modificato.
+- **Passo 3, regole approvate (20-21 dic):** Meteostat solo righe `isd_lite`/`metar` (niente MOSMIX né valori futuri); la pressione Meteostat è QNH (`pressure_qnh`). Pioggia dalla rete Regione Umbria solo giornaliera (24 h; 6 h sospese), punto `perugia_pioggia` = Ponte Felcino 354200. METAR OGIMET di LIRZ dal 2024 per vento e punto di rugiada. Pluviometro di Corciano 485200 tenuto così com'è (totali circa doppi delle vicine: decisione di Michele, non correggere né sostituire). Controllo qualità v1 (etichette valid/suspect/invalid, mai modificare i valori; previsioni impossibili riportate al limite fisico); regola "temperatura costante 24 h" lasciata invariata. Metriche del passo 3 solo sul 2024; il codice rifiuta i periodi chiusi (`open_until = "2025-01-01"`). Confronto tra modelli su campione comune (modelli con almeno metà delle coppie del più completo, ore in cui sono tutti presenti, minimo 3).
 - **A1** gira sul PC Windows di Michele. **A2** questo repository privato. **A3** Python 3.12 + uv. **A4** Utilità di pianificazione di Windows. **A5** richieste HTTP dirette (requests). **A6** backup su disco esterno. **A7** primi passi solo su Perugia.
 
 ## Ordine di sviluppo (Fase 4)
 
 1. ✅ Fondamenta: configurazione, store, orologio "adesso", registro esecuzioni, test anti-leakage.
-2. 🔶 Previsioni Open-Meteo: import storico di Perugia completo per i 10 modelli iniziali (20 dic 2026, 0 errori); rapporto di completezza corretto (base = intero periodo del modello). Manca l'import di `ecmwf_ifs025`.
-3. Osservazioni Meteostat, controllo qualità, coppie, metriche per modello a Perugia; verifica coordinate della stazione LIRZ.
+2. ✅ Previsioni Open-Meteo: 11 modelli a Perugia 2024-2026 (incluso `ecmwf_ifs025`), più Ponte Felcino per la pioggia.
+3. ✅ (da chiudere formalmente con Michele) Osservazioni, controllo qualità, coppie e metriche per modello a Perugia sul 2024. PR 1-9 unite in `main`.
 4. Tutte le 10 località; stazione regionale per Corciano.
 5. Correzione del bias e primo backtesting sul 2025.
 6. Pesi dinamici e confronto con i pesi uguali.
@@ -53,19 +54,34 @@ Aggiornato al 20 dicembre 2026. Da leggere per primo in una nuova chat.
 9. Esercizio quotidiano: scheduler, archivio proprio, backup.
 10. API, poi dashboard.
 
+## Stato al 21 dicembre 2026
+
+- Archivio sul PC (`D:\Desktop\meteo-engine\data`): previsioni 11 modelli; osservazioni Meteostat 16181 (2024-2026), pioggia giornaliera Regione Umbria, METAR OGIMET LIRZ 2024-2026 (165.569 righe nell'ultimo import, 0 errori). QC v1 eseguito su 404.357 osservazioni: nel 2024 nessun sospetto.
+- Rapporto metriche 2024: `D:\Desktop\meteo-engine\reports\verifica-perugia-20240101-20250101.md` (generato con `uv run meteo verify --start 2024-01-01 --end 2025-01-01`). Sintesi nella cartella del progetto: `rapporti/passo3-campione-comune-2024.md`.
+- Risultati principali 2024 (campione comune): ICON migliore per temperatura e rugiada fino a G4, ICON-EU per il vento fino a G4, ECMWF 0,25° migliore da G5 in poi; GEM troppo freddo (−0,7/−1,0 °C), AROME e ARPEGE troppo caldi, GFS ed ECMWF 0,25° troppo secchi; tutti sottostimano il vento. Tra i primi modelli gli intervalli al 95% spesso si sovrappongono.
+- Test: 85 passati.
+
+## Punti aperti
+
+- Chiudere il passo 3 con Michele (presentare la sintesi e chiedere l'ok per il passo 4).
+- Pressione: verifica rinviata (osservato QNH, previsto MSL). Proposta da sottoporre: scaricare `surface_pressure` da Open-Meteo e confrontare con QNH ridotto, oppure ricavare la pressione alla stazione.
+- Umidità relativa senza coppie: le previsioni di umidità non sono in archivio. Da decidere se scaricarle o derivarle da temperatura e punto di rugiada.
+- Pioggia 6 h sospesa (la rete Umbria pubblica solo dati giornalieri).
+- Rapporto di verifica: i conteggi "previsioni escluse" e "valori riportati al limite" sono sull'intero archivio, non solo sul periodo; correzione estetica da fare.
+- Ora di emissione delle previsioni storiche stimata (`issue_time_exact = false`).
+- Pioggia GFS oltre 120 h: eventuale segnalazione a Open-Meteo solo con l'ok di Michele.
+
 ## Prossimo passo concreto
 
-1. Sul PC di Michele, dopo le variabili qui sotto: `git pull`, `uv run pytest -q`, `uv run meteo import-history --start 2024-01-01 --model ecmwf_ifs025`, poi `uv run meteo report`.
-2. Presentare a Michele il rapporto aggiornato e chiedere l'ok per il passo 3.
+1. Presentare a Michele la sintesi del passo 3 (`rapporti/passo3-campione-comune-2024.md`) e chiedere l'ok per chiuderlo.
+2. Proporre il piano del passo 4 (altre 9 località, osservazioni per ciascuna, stazione regionale per Corciano) con le decisioni da approvare, e la proposta sulla pressione.
 
-## Risultati dell'import (20 dic 2026)
+## Come si lavora (pratica)
 
-- Completi su tutto il periodo: gfs, gem, icon_global, icon_eu, arpege, arome.
-- ecmwf_ifs: giorni 1-7 solo da ottobre 2025, buchi a marzo-aprile 2026 (nulli già nella risposta di Open-Meteo).
-- ukmo: giorni 1-6 completi solo ott 2025-mar 2026 e lug-dic 2026 (circa 12 mesi).
-- ecmwf_aifs dal 2025-02, icon_2i dal 2025-04.
-- Valori anomali: pioggia lievemente negativa (fino a -0,8 mm) su arome, arpege, aifs, icon_2i; nuvolosità GFS tra -1% e 101% (gen-giu 2024). Da gestire nel controllo qualità del passo 3.
-- Formato JSON reale coerente con le fixture dei test.
+- I download reali e i comandi sull'archivio si fanno sul PC di Michele tramite Remote Control, un import alla volta. Open-Meteo ha limiti orari e giornalieri: l'import riprende da dove si è fermato (codice di uscita 3).
+- Ogni PR va unita solo dopo l'ok esplicito di Michele per quella PR (scheda di decisione), non c'è un permesso permanente.
+- I branch di lavoro già uniti non si riscrivono: per un nuovo lavoro si crea un nuovo branch `claude/<tema>-<numero>`.
+- OGIMET: poche richieste, pause di 20 s, cache, citare la fonte.
 
 ## Cose da sapere
 
