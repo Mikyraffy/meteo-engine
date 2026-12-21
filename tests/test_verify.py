@@ -75,3 +75,20 @@ def test_verifica_su_archivio_vuoto(config, store):
     res = verify(config, store, Clock.at(datetime(2026, 12, 21, tzinfo=UTC)), START, END, n_boot=10)
     text = render_markdown(res, datetime(2026, 12, 21, tzinfo=UTC))
     assert "Nessuna coppia" in text and "QNH" in text
+
+
+def test_campione_comune():
+    from meteo.verify import common_sample
+    t = pd.date_range("2024-03-01", periods=4, freq="h", tz="UTC")
+    rows = []
+    for m in ("a", "b", "c"):
+        for i, tt in enumerate(t):
+            if m == "c" and i == 0:
+                continue  # c manca la prima ora
+            rows.append({"model_id": m, "variable": "temperature_2m", "lead_day": 1, "valid_time": tt,
+                         "forecast": 1.0, "observed": 0.0})
+    rows.append({"model_id": "d", "variable": "temperature_2m", "lead_day": 1, "valid_time": t[1],
+                 "forecast": 1.0, "observed": 0.0})  # archivio troppo corto: escluso
+    cs = common_sample(pd.DataFrame(rows))
+    assert set(cs["model_id"]) == {"a", "b", "c"}
+    assert cs.groupby("model_id").size().tolist() == [3, 3, 3]

@@ -157,12 +157,35 @@ def rain_metrics(pairs: pd.DataFrame, threshold: float = 1.0) -> pd.DataFrame:
 
 
 # ----------------------------------------------------------------- insieme
+def common_sample(pairs: pd.DataFrame, time_col: str = "valid_time", min_models: int = 3) -> pd.DataFrame:
+    """Restringe le coppie alle ore (o ai giorni) in cui TUTTI i modelli presenti hanno una coppia.
+
+    Per ogni variabile e giorno di anticipo si considerano i modelli con almeno
+    la metà delle coppie del modello più completo (quelli con archivi brevi o
+    bucati, come UKMO nel 2024, falserebbero il campione comune e restano solo
+    nella tabella completa).
+    """
+    out = []
+    for (variable, lead), g in pairs.groupby(["variable", "lead_day"]):
+        counts = g.groupby("model_id").size()
+        models = counts[counts >= counts.max() / 2].index
+        if len(models) < min_models:
+            continue
+        g = g[g["model_id"].isin(models)]
+        n_models = g.groupby(time_col)["model_id"].nunique()
+        times = n_models[n_models == len(models)].index
+        out.append(g[g[time_col].isin(times)])
+    return pd.concat(out, ignore_index=True) if out else pairs.iloc[0:0]
+
+
 @dataclass
 class VerificationResult:
     period: Period
     continuous: pd.DataFrame
     direction: pd.DataFrame
     rain: pd.DataFrame
+    common: pd.DataFrame
+    rain_common: pd.DataFrame
     clipped: dict
     obs_sources: dict
 
@@ -193,6 +216,8 @@ def verify(config: Config, store: Store, clock: Clock, start: datetime, end: dat
         continuous=continuous_metrics(pairs, n_boot=n_boot),
         direction=direction_metrics(pairs, obs_h),
         rain=rain_metrics(rpairs),
+        common=continuous_metrics(common_sample(pairs[pairs["variable"] != "wind_direction_10m"]), n_boot=n_boot),
+        rain_common=rain_metrics(common_sample(rpairs)),
         clipped=clipped,
         obs_sources=pairs.groupby(["variable", "obs_source"]).size().to_dict() if len(pairs) else {},
     )
@@ -220,6 +245,31 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
             lines.append(f"| {r.model_id} | G{r.lead_day} | {r.n} | {r.bias:+.2f} | {r.mae:.2f}{ci(r.mae_lo, r.mae_hi)} "
                          f"| {r.rmse:.2f}{ci(r.rmse_lo, r.rmse_hi)} |")
         lines.append("")
+    lines += ["## Confronto su campione comune", "",
+              "Stesse ore per tutti i modelli confrontati (esclusi, per ogni anticipo, i modelli con meno",
+              "della metà delle coppie del più completo). Solo qui le differenze tra modelli sono confrontabili;",
+              "se gli intervalli al 95% si sovrappongono, la differenza non è dimostrata.", ""]
+    cm = res.common
+    if cm is None or cm.empty:
+        lines += ["Campione comune non disponibile.", ""]
+    else:
+        for variable, title in names.items():
+            sub = cm[cm["variable"] == variable]
+            if sub.empty:
+                continue
+            lines += [f"### {title}", "", "| Giorno | Modello | Ore comuni | Bias | MAE | RMSE |",
+                      "| --- | --- | --- | --- | --- | --- |"]
+            for _, r in sub.sort_values(["lead_day", "rmse"]).iterrows():
+                ci = "" if np.isnan(r.rmse_lo) else f" ({r.rmse_lo:.2f}-{r.rmse_hi:.2f})"
+                lines.append(f"| G{r.lead_day} | {r.model_id} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | {r.rmse:.2f}{ci} |")
+            lines.append("")
+        rc = res.rain_common
+        if rc is not None and not rc.empty:
+            lines += ["### Pioggia 24 h (giorni comuni)", "", "| Giorno | Modello | Giorni | Bias | MAE | Errore sì/no |",
+                      "| --- | --- | --- | --- | --- | --- |"]
+            for _, r in rc.sort_values(["lead_day", "mae"]).iterrows():
+                lines.append(f"| G{r.lead_day} | {r.model_id} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | {r.brier_si_no:.3f} |")
+            lines.append("")
     lines += ["## Direzione del vento (vento osservato >= 2 m/s)", ""]
     if res.direction.empty:
         lines += ["Nessuna coppia.", ""]
