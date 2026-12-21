@@ -104,6 +104,24 @@ def daily_rain_pairs(forecasts: pd.DataFrame, rain: pd.DataFrame, period: Period
 
 
 # ----------------------------------------------------------------- metriche
+def apply_exclusions(forecasts: pd.DataFrame, rules: list[dict]) -> tuple[pd.DataFrame, dict]:
+    """Toglie le previsioni escluse per decisione documentata (config [[verification.exclude]]).
+
+    Ogni regola: model_id, variable, after_lead_hours (esclude lead_hours > soglia).
+    I giorni pluviometrici che restano incompleti vengono poi scartati da daily_rain_pairs.
+    """
+    removed: dict[str, int] = {}
+    for r in rules:
+        mask = ((forecasts["model_id"] == r["model_id"]) & (forecasts["variable"] == r["variable"])
+                & (forecasts["lead_hours"] > int(r["after_lead_hours"])))
+        n = int(mask.sum())
+        if n:
+            key = f"{r['model_id']} {r['variable']} > {int(r['after_lead_hours'])} h"
+            removed[key] = removed.get(key, 0) + n
+            forecasts = forecasts[~mask]
+    return forecasts, removed
+
+
 def _block_bootstrap(errors: pd.Series, times: pd.Series, stat, n_boot: int, seed: int) -> tuple[float, float]:
     """Intervallo al 95% ricampionando blocchi di 7 giorni (errori vicini sono correlati)."""
     blocks = times.dt.floor("7D")
@@ -188,6 +206,7 @@ class VerificationResult:
     rain_common: pd.DataFrame
     clipped: dict
     obs_sources: dict
+    excluded: dict
 
 
 def verify(config: Config, store: Store, clock: Clock, start: datetime, end: datetime,
@@ -198,18 +217,25 @@ def verify(config: Config, store: Store, clock: Clock, start: datetime, end: dat
 
     fc = store.read("forecasts", clock, where={"location_id": vcfg["hourly_location"]})
     fc, c1 = clip_forecast(fc)
+    rules = list(vcfg.get("exclude", []))
+    fc, e1 = apply_exclusions(fc, rules)
     obs = _observations(store, clock, vcfg["hourly_location"])
     obs_h = hourly_observations(obs, config.qc)
     pairs = hourly_pairs(fc, obs_h, period)
 
     rain_fc = store.read("forecasts", clock, where={"location_id": vcfg["rain_location"]})
     rain_fc, c2 = clip_forecast(rain_fc)
+    rain_fc, e2 = apply_exclusions(rain_fc, rules)
     rain_obs = _observations(store, clock, vcfg["rain_location"])
     rain_obs = rain_obs[rain_obs["variable"] == "precipitation_24h"]
     rpairs = daily_rain_pairs(rain_fc, rain_obs, period, int(config.regione_umbria["day_end_utc_hour"]))
     for d in (c1, c2):
         for k, v in d.items():
             clipped[k] = clipped.get(k, 0) + v
+    excluded: dict[str, int] = {}
+    for d in (e1, e2):
+        for k, v in d.items():
+            excluded[k] = excluded.get(k, 0) + v
 
     return VerificationResult(
         period=period,
@@ -219,6 +245,7 @@ def verify(config: Config, store: Store, clock: Clock, start: datetime, end: dat
         common=continuous_metrics(common_sample(pairs[pairs["variable"] != "wind_direction_10m"]), n_boot=n_boot),
         rain_common=rain_metrics(common_sample(rpairs)),
         clipped=clipped,
+        excluded=excluded,
         obs_sources=pairs.groupby(["variable", "obs_source"]).size().to_dict() if len(pairs) else {},
     )
 
@@ -291,6 +318,7 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
         lines.append("")
     lines += ["## Note", "",
               f"- Valori previsti riportati al limite fisico: {res.clipped or 'nessuno'}.",
+              f"- Previsioni escluse per decisione documentata (valori orari tolti): {res.excluded or 'nessuna'}.",
               f"- Origine delle osservazioni orarie: {res.obs_sources or 'nessuna'}.",
               "- Pressione non verificata: il riferimento osservato è il QNH (verifica rinviata).",
               "- Temperatura e punto di rugiada osservati sono al grado intero: l'arrotondamento aggiunge",
