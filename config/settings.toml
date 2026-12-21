@@ -37,10 +37,11 @@ publication_day = 15
 
 [ogimet]
 # METAR da OGIMET per vento, punto di rugiada e QNH (approvato il 2026-12-20)
-# dove Meteostat è incompleto. Server a banda limitata: una richiesta al mese
+# dove Meteostat è incompleto; dal 2024 per il punto di rugiada (approvato il
+# 2026-12-21). Server a banda limitata: una richiesta al mese
 # di dati e pause lunghe. Citare OGIMET (https://www.ogimet.com) come fonte.
 locations = ["perugia"]
-start_date = "2026-01-01"
+start_date = "2024-01-01"
 pause_seconds = 20
 availability_delay_hours = 1
 
