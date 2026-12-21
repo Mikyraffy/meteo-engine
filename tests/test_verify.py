@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from meteo.clock import Clock
-from meteo.verify import (ClosedPeriodError, Period, check_period, continuous_metrics, daily_rain_pairs,
+from meteo.verify import (ClosedPeriodError, Period, apply_exclusions, check_period, continuous_metrics, daily_rain_pairs,
                           hourly_observations, hourly_pairs, rain_metrics, render_markdown, verify)
 
 START, END = datetime(2024, 1, 1, tzinfo=UTC), datetime(2025, 1, 1, tzinfo=UTC)
@@ -92,3 +92,15 @@ def test_campione_comune():
     cs = common_sample(pd.DataFrame(rows))
     assert set(cs["model_id"]) == {"a", "b", "c"}
     assert cs.groupby("model_id").size().tolist() == [3, 3, 3]
+
+
+def test_esclusione_pioggia_gfs_oltre_120h(config):
+    fc = pd.DataFrame({"model_id": ["gfs", "gfs", "gfs", "icon"], "variable": ["precipitation"] * 3 + ["precipitation"],
+                       "lead_hours": [120, 121, 150, 150], "value": [1.0] * 4})
+    rules = config.verification["exclude"]
+    out, removed = apply_exclusions(fc, rules)
+    assert list(out["lead_hours"]) == [120, 150] and list(out["model_id"]) == ["gfs", "icon"]
+    assert removed == {"gfs precipitation > 120 h": 2}
+    # La temperatura GFS oltre 120 h resta.
+    t = fc.assign(variable="temperature_2m")
+    assert len(apply_exclusions(t, rules)[0]) == 4
