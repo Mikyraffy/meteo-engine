@@ -36,14 +36,22 @@ day_end_utc_hour = 23
 publication_day = 15
 
 [rain_networks]
-# Pluviometri con dati sotto l'ora (F4 e F5, 2026-12-23): ARPA Lombardia e
-# Provincia di Bolzano, licenza CC0. Accumuli di 6 e 24 ore solo se completi.
-# Il giorno si chiude a [regione_umbria].day_end_utc_hour anche qui.
+# Pluviometri con dati orari o più fitti (F4 e F5, 2026-12-23): ARPA Lombardia
+# e Provincia di Bolzano (CC0), ARPA Puglia e ARPA Lazio (CC BY, F8).
+# Accumuli di 6 e 24 ore solo se completi. Il giorno si chiude a
+# [regione_umbria].day_end_utc_hour anche qui.
 start_year = 2024
-# STIMA prudente: i dati grezzi escono entro poche ore.
-availability_delay_hours = 24
 # Un periodo concluso si riscarica finché non sono passati questi giorni.
 settle_days = 45
+
+[rain_networks.availability_days]
+# STIME prudenti di quando il dato era pubblico, in giorni dalla misura.
+arpa_lombardia = 1
+provincia_bolzano = 1
+# Il 23/12/2026 l'ultimo giorno completo pubblicato era il 7/9/2026.
+arpa_puglia = 120
+# Giorni dalla FINE DELL'ANNO: esce un file per anno.
+arpa_lazio = 60
 
 [ogimet]
 # METAR da OGIMET per vento, punto di rugiada e QNH (approvato il 2026-12-20)
@@ -101,6 +109,7 @@ hourly = "bologna"
 [[verification.site]]
 id = "roma"
 hourly = "roma"
+rain = "roma_pioggia"
 
 [[verification.site]]
 id = "napoli"
@@ -109,6 +118,7 @@ hourly = "napoli"
 [[verification.site]]
 id = "bari"
 hourly = "bari"
+rain = "bari_pioggia"
 
 [[verification.site]]
 id = "palermo"

@@ -117,7 +117,7 @@ def _run_obs_import(args, func, **kwargs) -> int:
 def cmd_import_rain(args) -> int:
     print("Rete Umbria")
     umbria = _run_obs_import(args, import_regional_rain, start_year=args.start_year)
-    print("Reti con dati sotto l'ora")
+    print("Reti con dati orari o più fitti")
     return max(umbria, _run_obs_import(args, import_rain_networks, start_year=args.start_year))
 
 

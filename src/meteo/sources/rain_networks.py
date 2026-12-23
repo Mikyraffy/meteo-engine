@@ -1,4 +1,4 @@
-"""Pluviometri regionali con dati sotto l'ora: accumuli di 6 e 24 ore.
+"""Pluviometri regionali con dati orari o più fitti: accumuli di 6 e 24 ore.
 
 Reti (approvate con F5 il 23 dic 2026, condizioni verificate lo stesso giorno):
 - ARPA Lombardia, licenza CC0, dati.lombardia.it (Socrata): un valore ogni 10
@@ -7,14 +7,23 @@ Reti (approvate con F5 il 23 dic 2026, condizioni verificate lo stesso giorno):
   recenti (``647i-nhxk``) sono due dataset distinti con le stesse colonne;
 - Provincia di Bolzano, licenza CC0, servizio meteo/v1: un valore ogni 5
   minuti, non validato dalla rete. Il servizio non dice se l'orario è l'inizio
-  o la fine dell'intervallo: si ASSUME la fine (errore possibile: 5 minuti).
+  o la fine dell'intervallo: si ASSUME la fine (errore possibile: 5 minuti);
+- ARPA Puglia, rete RRQA, licenza CC BY: valori orari in ora solare. La fonte
+  non dice se l'orario è l'inizio o la fine dell'ora: è la fine, perché nei
+  giorni sereni il baricentro della radiazione cade circa mezz'ora dopo il
+  mezzogiorno solare. Si usa solo il codice 1 (corretto), non i ricostruiti;
+- ARPA Lazio, rete micrometeorologica, licenza CC BY: valori ogni 30 minuti in
+  ora solare, riferiti alla fine dell'intervallo (stesso controllo sulla
+  radiazione). Un file per anno con tutte le stazioni; il minuto ``60`` è l'ora
+  piena successiva. L'anno esce solo dopo la sua fine e i file non si
+  sovrappongono: si perde l'accumulo di 6 ore a cavallo di Capodanno.
 
 Regole:
 - valori mancanti, negativi o non validi non si sostituiscono: un accumulo
   esiste solo se ci sono TUTTE le misure dell'intervallo;
 - 24 ore: giorno pluviometrico che si chiude a ``day_end_utc_hour`` (23 UTC,
   come per la rete Umbria); 6 ore: 00, 06, 12 e 18 UTC (S8, F4);
-- le richieste si sovrappongono di un giorno per lato, così nessun accumulo si
+- dove il servizio lo permette le richieste si sovrappongono di un giorno per lato, così nessun accumulo si
   perde al confine tra due periodi.
 """
 
@@ -31,17 +40,22 @@ from ..accumulation import window_end
 
 LOMBARDIA = "arpa_lombardia"
 BOLZANO = "provincia_bolzano"
-SOURCES = (LOMBARDIA, BOLZANO)
+PUGLIA = "arpa_puglia"
+LAZIO = "arpa_lazio"
+SOURCES = (LOMBARDIA, BOLZANO, PUGLIA, LAZIO)
 
 LOMBARDIA_URL = "https://www.dati.lombardia.it/resource/{dataset}.csv"
 LOMBARDIA_DATASETS = ("pstb-pga6", "647i-nhxk")  # prima l'archivio, poi i dati recenti
 LOMBARDIA_MAX_ROWS = 60_000
 BOLZANO_URL = "https://geoservices.buergernetz.bz.it/services/meteo/v1/timeseries"
+PUGLIA_URL = "https://dati.arpa.puglia.it/Meteo/dati_rrqa.jsp"
+LAZIO_URL = "https://www.arpalazio.it/documents/20124/163276/{year}_all.csv"
 
-STEP_MINUTES = {LOMBARDIA: 10, BOLZANO: 5}
-SUFFIX = {LOMBARDIA: ".csv", BOLZANO: ".json"}
+STEP_MINUTES = {LOMBARDIA: 10, BOLZANO: 5, PUGLIA: 60, LAZIO: 30}
+SUFFIX = {LOMBARDIA: ".csv", BOLZANO: ".json", PUGLIA: ".csv", LAZIO: ".csv"}
 # Mesi per richiesta: restano sotto i limiti di righe dei due servizi.
-MONTHS_PER_REQUEST = {LOMBARDIA: 12, BOLZANO: 3}
+MONTHS_PER_REQUEST = {LOMBARDIA: 12, BOLZANO: 3, PUGLIA: 12, LAZIO: 12}
+SOLAR_TIME = "Etc/GMT-1"  # ora solare italiana = UTC+1
 UTC_OFFSET = {"CET": "+01:00", "CEST": "+02:00"}
 UNIT = "mm"
 
@@ -61,10 +75,15 @@ class Request:
 
     @property
     def url(self) -> str:
-        return LOMBARDIA_URL.format(dataset=self.dataset) if self.source == LOMBARDIA else BOLZANO_URL
+        return {LOMBARDIA: LOMBARDIA_URL.format(dataset=self.dataset), BOLZANO: BOLZANO_URL, PUGLIA: PUGLIA_URL,
+                LAZIO: LAZIO_URL.format(year=self.start.year)}[self.source]
 
     @property
     def params(self) -> dict[str, str]:
+        if self.source == LAZIO:
+            return {}
+        if self.source == PUGLIA:
+            return {"id_station": self.station_id, "year": str(self.start.year)}
         first, last = self.start - timedelta(days=1), self.end + timedelta(days=1)
         if self.source == LOMBARDIA:
             return {"$select": "data,valore,stato", "$order": "data", "$limit": str(LOMBARDIA_MAX_ROWS),
@@ -109,7 +128,7 @@ def _read_lombardia(body: bytes) -> pd.DataFrame:
         raise RainFormatError("Risposta troncata al limite di righe")
     value = pd.to_numeric(df["valore"], errors="coerce").where(df["stato"] == "VA")
     try:
-        time = pd.to_datetime(df["data"], format="ISO8601").dt.tz_localize("Etc/GMT-1")  # ora solare = UTC+1
+        time = pd.to_datetime(df["data"], format="ISO8601").dt.tz_localize(SOLAR_TIME)
     except (ValueError, AttributeError) as exc:
         raise RainFormatError(f"Orari illeggibili: {exc}") from exc
     return pd.DataFrame({"time": time.dt.tz_convert("UTC"), "value": value})
@@ -129,6 +148,51 @@ def _read_bolzano(body: bytes) -> pd.DataFrame:
     return pd.DataFrame({"time": time, "value": value.astype(float)})
 
 
+def _read_puglia(body: bytes, station_id: str) -> pd.DataFrame:
+    try:
+        df = pd.read_csv(io.BytesIO(body), dtype=str)
+        columns = {"data_ora", "id_station", "precipitazione", "cod_validazione_precipitazione"}
+        if not columns <= set(df.columns):
+            raise RainFormatError(f"Colonne inattese: {list(df.columns)[:5]}")
+        df = df[df["id_station"] == station_id]
+        time = pd.to_datetime(df["data_ora"], format="%Y-%m-%d %H:%M:%S").dt.tz_localize(SOLAR_TIME)
+    except RainFormatError:
+        raise
+    except ValueError as exc:
+        raise RainFormatError(f"File illeggibile: {exc}") from exc
+    value = pd.to_numeric(df["precipitazione"], errors="coerce").where(df["cod_validazione_precipitazione"] == "1")
+    return pd.DataFrame({"time": time.dt.tz_convert("UTC"), "value": value})
+
+
+def _read_lazio(body: bytes, station_id: str) -> pd.DataFrame:
+    try:
+        df = pd.read_csv(io.BytesIO(body), dtype=str, sep=";", encoding="latin-1")
+        if not {"cod_staz", "yyyymmdd_hhii", "Prec"} <= set(df.columns):
+            raise RainFormatError(f"Colonne inattese: {list(df.columns)[:5]}")
+        df = df[df["cod_staz"].str.strip() == station_id]
+        parts = df["yyyymmdd_hhii"].str.strip().str.extract(r"^(\d{8})_(\d{2})(\d{2})$")
+        if parts.isna().any().any():
+            raise RainFormatError("Orari illeggibili")
+        time = (pd.to_datetime(parts[0], format="%Y%m%d") + pd.to_timedelta(parts[1].astype(int), unit="h")
+                + pd.to_timedelta(parts[2].astype(int), unit="min")).dt.tz_localize(SOLAR_TIME)
+    except RainFormatError:
+        raise
+    except ValueError as exc:
+        raise RainFormatError(f"File illeggibile: {exc}") from exc
+    # I mancanti (-9999.9, anche scritto "-9.999.900") diventano negativi o vuoti: scartati dopo.
+    return pd.DataFrame({"time": time.dt.tz_convert("UTC"), "value": pd.to_numeric(df["Prec"], errors="coerce")})
+
+
+def _read(body: bytes, request: Request) -> pd.DataFrame:
+    if request.source == LOMBARDIA:
+        return _read_lombardia(body)
+    if request.source == BOLZANO:
+        return _read_bolzano(body)
+    if request.source == PUGLIA:
+        return _read_puglia(body, request.station_id)
+    return _read_lazio(body, request.station_id)
+
+
 def accumulate(series: pd.DataFrame, step_minutes: int, hours: int, close_utc_hour: int) -> pd.DataFrame:
     """Somme su ``hours`` ore; solo intervalli con tutte le misure previste."""
     end = window_end(series["time"], hours, close_utc_hour)
@@ -138,8 +202,8 @@ def accumulate(series: pd.DataFrame, step_minutes: int, hours: int, close_utc_ho
 
 
 def parse(body: bytes, request: Request, now: datetime, retrieved: datetime, download_id: str,
-          day_end_utc_hour: int, availability_delay_hours: float) -> tuple[pd.DataFrame, ParseStats]:
-    raw = _read_lombardia(body) if request.source == LOMBARDIA else _read_bolzano(body)
+          day_end_utc_hour: int, availability_days: float) -> tuple[pd.DataFrame, ParseStats]:
+    raw = _read(body, request)
     stats = ParseStats(rows=len(raw))
     step = STEP_MINUTES[request.source]
     good = raw[(raw["value"] >= 0) & (raw["time"] == raw["time"].dt.floor(f"{step}min"))
@@ -157,9 +221,11 @@ def parse(body: bytes, request: Request, now: datetime, retrieved: datetime, dow
         parts.append(totals.assign(variable=f"precipitation_{hours}h"))
     out = pd.concat(parts, ignore_index=True)
     out["valid_time"] = pd.to_datetime(out["valid_time"], utc=True)
+    # L'archivio annuale del Lazio si conosce solo dopo la fine dell'anno.
+    known_from = pd.Timestamp(request.end, tz="UTC") if request.source == LAZIO else out["valid_time"]
     out = out.assign(source=request.source, station_id=request.station_id, location_id=request.location_id,
                      unit=UNIT, origin="pluviometro", qc_flag="unchecked", qc_reason="",
-                     available_time=out["valid_time"] + pd.Timedelta(hours=availability_delay_hours),
+                     available_time=known_from + pd.Timedelta(days=availability_days),
                      retrieved_time=pd.Timestamp(retrieved), download_id=download_id,
                      ingested_at=pd.Timestamp(retrieved))
     return out, stats

@@ -524,7 +524,7 @@ def import_regional_rain(config: Config, store: Store, clock: Clock, fetcher: Fi
 
 def import_rain_networks(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
                          start_year: int | None = None) -> ObservationSummary:
-    """Pioggia a 6 e 24 ore dalle reti con dati sotto l'ora (Lombardia, Bolzano)."""
+    """Pioggia a 6 e 24 ore dalle reti con dati orari o più fitti (Milano, Bolzano, Bari, Roma)."""
     cfg = config.rain_networks
     start_year = start_year or int(cfg["start_year"])
     settle = timedelta(days=int(cfg["settle_days"]))
@@ -549,15 +549,19 @@ def import_rain_networks(config: Config, store: Store, clock: Clock, fetcher: Fi
                 summary.messages.append(f"{label}: {exc}")
                 continue
             if body is None:
+                # Non si segna "ok": un anno del Lazio può uscire più tardi e va richiesto di nuovo.
                 fetcher.complete("error", 0, "risorsa non trovata (404)")
-                summary.failed += 1
+                if request.source == rn.LAZIO:
+                    summary.files_missing += 1
+                else:
+                    summary.failed += 1
                 summary.messages.append(f"{label}: risorsa non trovata (404)")
                 continue
             summary.files_downloaded += 1
             try:
                 df, stats = rn.parse(body, request, clock.now, finished, download_id,
                                      int(config.regione_umbria["day_end_utc_hour"]),
-                                     float(cfg["availability_delay_hours"]))
+                                     float(cfg["availability_days"][request.source]))
             except rn.RainFormatError as exc:
                 fetcher.complete("quarantined", 0, str(exc))
                 summary.quarantined += 1

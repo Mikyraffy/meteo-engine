@@ -28,7 +28,7 @@ def request(source=rn.LOMBARDIA):
 
 
 def parse(body, source=rn.LOMBARDIA):
-    return rn.parse(body, request(source), NOW, NOW, "d1", 23, 24)
+    return rn.parse(body, request(source), NOW, NOW, "d1", 23, 1)
 
 
 def values(df, variable):
@@ -49,7 +49,7 @@ def test_lombardia_ora_solare_e_accumuli():
     # 6 ore UTC: le prime complete finiscono alle 06, 12 e 18.
     assert values(df, "precipitation_6h") == {h: pytest.approx(3.6) for h in ("01 06", "01 12", "01 18")}
     assert stats.windows == {6: 3, 24: 1}
-    assert (df["available_time"] == df["valid_time"] + pd.Timedelta(hours=24)).all()
+    assert (df["available_time"] == df["valid_time"] + pd.Timedelta(days=1)).all()
 
 
 @pytest.mark.parametrize("bad", [("-9999", "VA"), ("0.10", "NA"), ("", "VA")])
@@ -79,10 +79,52 @@ def test_bolzano_cambio_ora_legale():
 
 @pytest.mark.parametrize("source,body", [
     (rn.LOMBARDIA, b"<html>errore</html>"), (rn.BOLZANO, b"<html>errore</html>"),
+    (rn.PUGLIA, b"<html>errore</html>"), (rn.LAZIO, b"<html>errore</html>"),
     (rn.BOLZANO, b'{"error": "x"}'), (rn.BOLZANO, b'[{"DATE": "2024-03-01T00:00:00", "VALUE": 1}]')])
 def test_formato_inatteso(source, body):
     with pytest.raises(rn.RainFormatError):
         parse(body, source)
+
+
+def puglia_csv(periods=24, code="1", station="21"):
+    rows = ["data_ora,id_station,precipitazione,cod_validazione_precipitazione"]
+    for t in pd.date_range("2024-03-01 01:00", periods=periods, freq="h"):
+        rows.append(f"{t:%Y-%m-%d %H:%M:%S},{station},0.5,{code if t.hour == 10 else 1}")
+    return "\n".join(rows).encode()
+
+
+def parse_as(body, source, station):
+    req = rn.Request(source, station, "x", date(2024, 1, 1), date(2025, 1, 1))
+    return rn.parse(body, req, NOW, NOW, "d1", 23, 60)[0]
+
+
+def test_puglia_ore_solari_e_solo_codice_corretto():
+    df = parse_as(puglia_csv(), rn.PUGLIA, "21")
+    assert values(df, "precipitation_24h") == {"01 23": pytest.approx(12.0)}
+    # Un valore ricostruito (codice 5) non è una misura: il giorno non è completo.
+    assert values(parse_as(puglia_csv(code="5"), rn.PUGLIA, "21"), "precipitation_24h") == {}
+    assert parse_as(puglia_csv(station="16"), rn.PUGLIA, "21").empty
+
+
+def lazio_csv(missing=None):
+    rows = ["cod_staz;yyyymmdd_hhii;T;Prec"]
+    for staz, val in (("AL001", "    0.200"), ("AL002", "9.000")):
+        for h in range(24):
+            for m in ("30", "60"):
+                rows.append(f"{staz};20240301_{h:02d}{m};10.0;{missing if missing and (h, m) == (5, '60') else val}")
+    return "\n".join(rows).encode()
+
+
+def test_lazio_minuto_60_e_disponibilita_a_fine_anno():
+    df = parse_as(lazio_csv(), rn.LAZIO, "AL001")
+    assert values(df, "precipitation_24h") == {"01 23": pytest.approx(9.6)}
+    assert set(df["available_time"]) == {pd.Timestamp("2025-03-02", tz="UTC")}
+
+
+@pytest.mark.parametrize("missing", ["-9999.9", "-9.999.900"])
+def test_lazio_valori_mancanti(missing):
+    df = parse_as(lazio_csv(missing), rn.LAZIO, "AL001")
+    assert values(df, "precipitation_24h") == {}
 
 
 def test_periodi_delle_richieste():
@@ -95,8 +137,8 @@ def test_periodi_delle_richieste():
 
 
 class FakeResponse:
-    def __init__(self, content):
-        self.status_code, self.content = 200, content
+    def __init__(self, content, status=200):
+        self.status_code, self.content = status, content
 
 
 class FakeSession:
@@ -107,6 +149,10 @@ class FakeSession:
         self.calls.append(url)
         if "bz.it" in url:
             return FakeResponse(bolzano_json("2024-03-01 23:05", 288) if params["date_from"] < "20240301" else b"[]")
+        if "arpalazio" in url:
+            return FakeResponse(b"", 404)  # anno non ancora pubblicato
+        if "puglia" in url:
+            return FakeResponse(puglia_csv(periods=0))
         # I due dataset lombardi danno valori diversi per lo stesso giorno: vale l'archivio.
         return FakeResponse(lombardia_csv("2024-03-01 00:10", 144, "0.10" if "pstb" in url else "0.20"))
 
@@ -121,6 +167,7 @@ def test_import_e_seconda_esecuzione(config, store):
 
     first = run(NOW)
     assert first.failed == 0 and first.quarantined == 0 and first.rows_written == 8
+    assert first.files_missing == 1
     obs = store.read("observations", Clock.at(NOW), where={"location_id": "milano_pioggia"})
     assert values(obs, "precipitation_24h") == {"01 23": pytest.approx(14.4)}
     second = run(NOW)

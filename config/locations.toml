@@ -154,6 +154,20 @@ active = true
 notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 117 m. Da confermare con WMO OSCAR."
 
 [[location]]
+id = "roma_pioggia"
+name = "Roma (pioggia, Tor Vergata)"
+station_name = "Tor Vergata"
+station_source = "arpa_lazio"
+station_id = "AL001"
+latitude = 41.84153
+longitude = 12.64792
+elevation_m = 104
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Rete micrometeorologica ARPA Lazio, a 6,5 km da Ciampino (scelta F8, 2026-12-23). Coordinate e quota dall'anagrafica regionale. Un file per anno, pubblicato dopo la fine dell'anno."
+
+[[location]]
 id = "napoli"
 name = "Napoli"
 station_name = "Napoli Capodichino"
@@ -180,6 +194,20 @@ elevation_m = 34
 verified = false
 active = true
 notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 40 m. Da confermare con WMO OSCAR."
+
+[[location]]
+id = "bari_pioggia"
+name = "Bari (pioggia, Molfetta)"
+station_name = "Molfetta"
+station_source = "arpa_puglia"
+station_id = "21"
+latitude = 41.200459
+longitude = 16.604993
+elevation_m = 18
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Rete RRQA di ARPA Puglia, a 14,7 km dall'aeroporto (scelta F8, 2026-12-23): Corso Trieste è guasta e Carbonara ha buchi nel 2024. Coordinate dalla fonte. Quota 18 m STIMATA dal modello del terreno SRTM."
 
 [[location]]
 id = "palermo"
