@@ -1,0 +1,141 @@
+"""Pluviometri con dati sotto l'ora: orari, accumuli completi, import e verifica a 6 ore."""
+
+import json
+from datetime import UTC, date, datetime
+
+import pandas as pd
+import pytest
+
+from meteo.accumulation import window_end
+from meteo.clock import Clock
+from meteo.ingest import FileFetcher, import_rain_networks
+from meteo.sources import rain_networks as rn
+from meteo.verify import Period, rain_pairs
+
+NOW = datetime(2024, 4, 10, 12, tzinfo=UTC)
+
+
+def lombardia_csv(start, periods, value="0.10", changes=None):
+    rows = ["data,valore,stato"]
+    for i, t in enumerate(pd.date_range(start, periods=periods, freq="10min")):
+        val, stato = (changes or {}).get(i, (value, "VA"))
+        rows.append(f"{t:%Y-%m-%dT%H:%M:%S}.000,{val},{stato}")
+    return "\n".join(rows).encode()
+
+
+def request(source=rn.LOMBARDIA):
+    return rn.Request(source, "2006", "milano_pioggia", date(2024, 1, 1), date(2025, 1, 1), "pstb-pga6")
+
+
+def parse(body, source=rn.LOMBARDIA):
+    return rn.parse(body, request(source), NOW, NOW, "d1", 23, 24)
+
+
+def values(df, variable):
+    part = df[df["variable"] == variable].sort_values("valid_time")
+    return dict(zip(part["valid_time"].dt.strftime("%d %H"), part["value"]))
+
+
+def test_fine_intervallo():
+    t = pd.Series(pd.to_datetime(["2024-03-01 23:00", "2024-03-01 23:05", "2024-03-02 06:00"], utc=True))
+    assert window_end(t, 24, 23).dt.strftime("%d %H").tolist() == ["01 23", "02 23", "02 23"]
+    assert window_end(t, 6, 0).dt.strftime("%d %H").tolist() == ["02 00", "02 00", "02 06"]
+
+
+def test_lombardia_ora_solare_e_accumuli():
+    # Il giorno solare del 1/3 (misure dalle 00:10 alle 24:00) si chiude alle 23 UTC.
+    df, stats = parse(lombardia_csv("2024-03-01 00:10", 144))
+    assert values(df, "precipitation_24h") == {"01 23": pytest.approx(14.4)}
+    # 6 ore UTC: le prime complete finiscono alle 06, 12 e 18.
+    assert values(df, "precipitation_6h") == {h: pytest.approx(3.6) for h in ("01 06", "01 12", "01 18")}
+    assert stats.windows == {6: 3, 24: 1}
+    assert (df["available_time"] == df["valid_time"] + pd.Timedelta(hours=24)).all()
+
+
+@pytest.mark.parametrize("bad", [("-9999", "VA"), ("0.10", "NA"), ("", "VA")])
+def test_una_misura_mancante_annulla_gli_accumuli(bad):
+    df, stats = parse(lombardia_csv("2024-03-01 00:10", 144, changes={50: bad}))
+    assert values(df, "precipitation_24h") == {}
+    assert set(values(df, "precipitation_6h")) == {"01 06", "01 18"}
+    assert stats.discarded == 1
+
+
+def test_valori_in_conflitto_scartati():
+    body = lombardia_csv("2024-03-01 00:10", 144) + b"\n2024-03-01T12:00:00.000,5.00,VA"
+    df, stats = parse(body)
+    assert stats.conflicting == 2 and values(df, "precipitation_24h") == {}
+
+
+def bolzano_json(start_utc, periods, value=0.1):
+    times = pd.date_range(start_utc, periods=periods, freq="5min", tz="UTC").tz_convert("Europe/Rome")
+    return json.dumps([{"DATE": f"{t:%Y-%m-%dT%H:%M:%S}{t.tzname()}", "VALUE": value} for t in times]).encode()
+
+
+def test_bolzano_cambio_ora_legale():
+    # 31/3/2024: alle 01 UTC si passa da CET a CEST; il giorno resta 23-23 UTC con 288 misure.
+    df, _ = parse(bolzano_json("2024-03-30 23:05", 288), rn.BOLZANO)
+    assert values(df, "precipitation_24h") == {"31 23": pytest.approx(28.8)}
+
+
+@pytest.mark.parametrize("source,body", [
+    (rn.LOMBARDIA, b"<html>errore</html>"), (rn.BOLZANO, b"<html>errore</html>"),
+    (rn.BOLZANO, b'{"error": "x"}'), (rn.BOLZANO, b'[{"DATE": "2024-03-01T00:00:00", "VALUE": 1}]')])
+def test_formato_inatteso(source, body):
+    with pytest.raises(rn.RainFormatError):
+        parse(body, source)
+
+
+def test_periodi_delle_richieste():
+    bz = rn.requests_for(rn.BOLZANO, "83200MS", "bolzano_pioggia", 2024, NOW)
+    assert [(r.start, r.end) for r in bz] == [(date(2024, 1, 1), date(2024, 4, 1)), (date(2024, 4, 1), date(2024, 7, 1))]
+    # Un giorno di sovrapposizione per lato: nessun accumulo perso al confine.
+    assert bz[1].params["date_from"] == "20240331" and bz[1].params["date_to"] == "20240702"
+    lo = rn.requests_for(rn.LOMBARDIA, "2006", "milano_pioggia", 2024, NOW)
+    assert [r.dataset for r in lo] == ["pstb-pga6", "647i-nhxk"]
+
+
+class FakeResponse:
+    def __init__(self, content):
+        self.status_code, self.content = 200, content
+
+
+class FakeSession:
+    def __init__(self):
+        self.calls = []
+
+    def get(self, url, params, timeout):
+        self.calls.append(url)
+        if "bz.it" in url:
+            return FakeResponse(bolzano_json("2024-03-01 23:05", 288) if params["date_from"] < "20240301" else b"[]")
+        # I due dataset lombardi danno valori diversi per lo stesso giorno: vale l'archivio.
+        return FakeResponse(lombardia_csv("2024-03-01 00:10", 144, "0.10" if "pstb" in url else "0.20"))
+
+
+def test_import_e_seconda_esecuzione(config, store):
+    session = FakeSession()
+
+    def run(now):
+        fetcher = FileFetcher(store=store, raw_dir=config.data_dir / "raw", session=session,
+                              sleep=lambda s: None, wall_clock=lambda: now)
+        return import_rain_networks(config, store, Clock.at(now), fetcher, start_year=2024)
+
+    first = run(NOW)
+    assert first.failed == 0 and first.quarantined == 0 and first.rows_written == 8
+    obs = store.read("observations", Clock.at(NOW), where={"location_id": "milano_pioggia"})
+    assert values(obs, "precipitation_24h") == {"01 23": pytest.approx(14.4)}
+    second = run(NOW)
+    assert second.rows_written == 0 and second.files_skipped_cached == 0
+    # Dopo settle_days il primo trimestre di Bolzano, scaricato a periodo concluso, non si riscarica più.
+    late = datetime(2024, 5, 20, tzinfo=UTC)
+    run(late)
+    assert run(late).files_skipped_cached == 1
+
+
+def test_coppie_a_6_ore():
+    t = pd.date_range("2024-03-01 01:00", periods=11, freq="h", tz="UTC")  # manca l'ora 12
+    fc = pd.DataFrame({"model_id": "gfs", "variable": "precipitation", "valid_time": t, "lead_hours": 24.0, "value": 0.5})
+    rain = pd.DataFrame({"valid_time": pd.to_datetime(["2024-03-01 06:00", "2024-03-01 12:00"], utc=True),
+                         "variable": "precipitation_6h", "value": [2.0, 1.0]})
+    period = Period(pd.Timestamp("2024-01-01", tz="UTC"), pd.Timestamp("2025-01-01", tz="UTC"))
+    pairs = rain_pairs(fc, rain, period, 6, 0)
+    assert pairs[["forecast", "observed"]].values.tolist() == [[3.0, 2.0]]

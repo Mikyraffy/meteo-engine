@@ -66,7 +66,9 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 
 - Pioggia 6 h sospesa in Umbria (solo dati giornalieri).
 - Coordinate e quote degli 8 aeroporti da confermare con WMO OSCAR (`verified = false`). La quota di Bolzano in Meteostat (1459 m) è errata: si usa 240 m.
-- Fonti di pioggia da confermare (accesso e licenza): Bologna, Palermo, Venezia, Napoli. Licenza da confermare per Milano e Bari.
+- Fonti di pioggia da confermare (accesso e licenza): Bologna, Palermo, Venezia, Napoli.
+- Pluviometri di Roma e Bari (scelta di fonte in attesa di Michele), vedi sotto.
+- Milano: pioggia di marzo-maggio 2026 non ancora pubblicata nei due dataset regionali.
 - Ora di emissione delle previsioni storiche stimata (`issue_time_exact = false`).
 - Pioggia GFS oltre 120 h: eventuale segnalazione a Open-Meteo solo con l'ok di Michele.
 
@@ -75,11 +77,18 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 - Con `isd_lite` e `metar` la temperatura 2024 è completa al 95-100% (Bolzano 82%); nel 2026 è quasi vuota in 6 aeroporti su 8, dove i dati arrivano da `ghcnh` o `dwd_poi`.
 - La pressione è QNH per `metar` (troncata all'hPa), `isd_lite` e `ghcnh` (con decimali): lo mostra il confronto tra ore vicine a Bolzano, Roma e Napoli. `dwd_poi` non è ancora verificata.
 
+## Pluviometri della seconda ondata (controllati il 23 dicembre 2026)
+
+- **Milano**: ARPA Lombardia (CC0), Lambrate 2006, 10 minuti. 346 giorni completi nel 2024 (1.610 mm), 355 nel 2025. Juvara è più vicino a Linate ma nel 2024 segna circa un quarto in meno delle stazioni attorno.
+- **Bolzano**: Provincia (CC0), 83200MS, 5 minuti. 365 giorni completi nel 2024 (813 mm) e nel 2025 (676 mm).
+- **Bari**: ARPA Puglia (CC BY). La stazione prevista, Corso Trieste, è guasta (55 mm in tutto il 2024). Carbonara (rete RRQA, id 16) segna 0 mm a settembre e ottobre 2024 e manca a novembre. Proposta: Molfetta (RRQA, id 21), a 14,7 km dall'aeroporto, oraria (ora solare, UTC+1), 366 giorni completi nel 2024 e 364 nel 2025; più asciutta delle vicine (283 mm nel 2024).
+- **Roma**: i CSV della Regione Lazio non hanno coordinate e vari mesi del 2024 danno errore 500. Proposta: ARPA Lazio, rete micrometeorologica, Tor Vergata AL001 (41,84153, 12,64792, 104 m; 6,5 km da Ciampino), ogni 30 minuti, CC BY, un file per anno 2013-2025 su `www.arpalazio.it`. Completezza 2024 ancora da misurare; il 2026 non è pubblicato.
+
 ## Prossimo passo concreto
 
 1. Sul PC, un import alla volta: `import-observations`, `import-metar`, `qc`, poi `import-history` (circa 5 giorni di limiti Open-Meteo per gli 8 aeroporti e Corciano).
 2. Confrontare `ghcnh` e `dwd_poi` con i METAR OGIMET (F7) e presentare l'esito.
-3. Adattatori di pioggia della seconda ondata: Milano, Bolzano, Roma, Bari.
+3. Pioggia di Milano e Bolzano: codice pronto (`import-rain`, accumuli 6 e 24 ore), da eseguire sul PC con `import-history` per i due nuovi punti. Roma e Bari dopo la scelta della fonte.
 4. `verify` sul 2024 per tutti i siti e rapporto del passo 4.
 
 ## Come si lavora (pratica)

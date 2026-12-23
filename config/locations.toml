@@ -70,6 +70,20 @@ active = true
 notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 103 m. Da confermare con WMO OSCAR."
 
 [[location]]
+id = "milano_pioggia"
+name = "Milano (pioggia, Lambrate)"
+station_name = "Milano Lambrate"
+station_source = "arpa_lombardia"
+station_id = "2006"
+latitude = 45.49677982
+longitude = 9.2575154
+elevation_m = 120
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Pluviometro ARPA Lombardia a 5,9 km da Linate. Juvara (5,3 km) è più vicino ma nel 2024 segna circa un quarto in meno di Lambrate e delle vicine. Coordinate e quota dall'anagrafica regionale. Marzo-maggio 2026 non ancora pubblicati."
+
+[[location]]
 id = "bolzano"
 name = "Bolzano"
 station_name = "Bolzano"
@@ -82,6 +96,20 @@ elevation_m = 240
 verified = false
 active = true
 notes = "Coordinate dell'aeroporto (OurAirports). Quota 240 m dell'aeroporto: Meteostat e NOAA/NWS indicano circa 1460 m, errata (terreno SRTM circa 232 m). Da confermare con WMO OSCAR."
+
+[[location]]
+id = "bolzano_pioggia"
+name = "Bolzano (pioggia, città)"
+station_name = "Bolzano"
+station_source = "provincia_bolzano"
+station_id = "83200MS"
+latitude = 46.4977
+longitude = 11.3128
+elevation_m = 245
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Pluviometro della Provincia a 4,4 km dall'aeroporto, l'unico della zona. Coordinate e quota dall'anagrafica provinciale. Dati grezzi non validati."
 
 [[location]]
 id = "venezia"

@@ -25,6 +25,7 @@ from .clock import Clock
 from .config import Config
 from .sources import meteostat as ms
 from .sources import ogimet as og
+from .sources import rain_networks as rn
 from .sources import umbria as um
 from .sources import open_meteo as om
 from .store import Store
@@ -518,6 +519,60 @@ def import_regional_rain(config: Config, store: Store, clock: Clock, fetcher: Fi
     fetcher.complete("ok", written, note)
     summary.rows_written += written
     summary.messages.append(note)
+    return summary
+
+
+def import_rain_networks(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
+                         start_year: int | None = None) -> ObservationSummary:
+    """Pioggia a 6 e 24 ore dalle reti con dati sotto l'ora (Lombardia, Bolzano)."""
+    cfg = config.rain_networks
+    start_year = start_year or int(cfg["start_year"])
+    settle = timedelta(days=int(cfg["settle_days"]))
+    last_ok = _last_ok_downloads(store, clock)
+    columns = store._schema("observations").column_names
+    summary = ObservationSummary()
+    for loc in config.locations:
+        if loc.station_source not in rn.SOURCES or not loc.station_id:
+            continue
+        seen: set = set()  # accumuli già letti in questa esecuzione: vale il primo (archivio)
+        for request in rn.requests_for(loc.station_source, loc.station_id, loc.id, start_year, clock.now):
+            label = f"{loc.id} {request.start:%Y-%m} {request.dataset}".strip()
+            fetched = last_ok.get(request_hash(request))
+            closed_at = datetime.combine(request.end, datetime.min.time(), UTC) + settle
+            if fetched is not None and fetched.to_pydatetime() >= closed_at:
+                summary.files_skipped_cached += 1
+                continue
+            try:
+                body, download_id, finished, _ = fetcher.fetch(request, rn.SUFFIX[request.source])
+            except DownloadFailed as exc:
+                summary.failed += 1
+                summary.messages.append(f"{label}: {exc}")
+                continue
+            if body is None:
+                fetcher.complete("error", 0, "risorsa non trovata (404)")
+                summary.failed += 1
+                summary.messages.append(f"{label}: risorsa non trovata (404)")
+                continue
+            summary.files_downloaded += 1
+            try:
+                df, stats = rn.parse(body, request, clock.now, finished, download_id,
+                                     int(config.regione_umbria["day_end_utc_hour"]),
+                                     float(cfg["availability_delay_hours"]))
+            except rn.RainFormatError as exc:
+                fetcher.complete("quarantined", 0, str(exc))
+                summary.quarantined += 1
+                summary.messages.append(f"{label}: in quarantena: {exc}")
+                continue
+            keys = list(zip(df["variable"], df["valid_time"]))
+            df = df[[k not in seen for k in keys]]
+            seen.update(keys)
+            df = _only_new_or_revised(store, clock, df, request.source)
+            written = store.write("observations", df[columns]).rows_written if len(df) else 0
+            note = (f"misure {stats.rows}, scartate {stats.discarded}, in conflitto {stats.conflicting}, "
+                    f"accumuli completi 6 h {stats.windows[6]}, 24 h {stats.windows[24]}")
+            fetcher.complete("ok", written, note)
+            summary.rows_written += written
+            summary.messages.append(f"{label}: {note}")
     return summary
 
 

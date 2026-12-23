@@ -60,6 +60,7 @@ class Config:
     open_meteo: dict = field(default_factory=dict)
     meteostat: dict = field(default_factory=dict)
     regione_umbria: dict = field(default_factory=dict)
+    rain_networks: dict = field(default_factory=dict)
     ogimet: dict = field(default_factory=dict)
     qc: dict = field(default_factory=dict)
     verification: dict = field(default_factory=dict)
@@ -172,6 +173,7 @@ def load_config(root: Path | str) -> Config:
         open_meteo=dict(settings.get("open_meteo", {})),
         meteostat=dict(settings.get("meteostat", {})),
         regione_umbria=dict(settings.get("regione_umbria", {})),
+        rain_networks=dict(settings.get("rain_networks", {})),
         ogimet=dict(settings.get("ogimet", {})),
         qc=dict(settings.get("qc", {})),
         verification=verification,

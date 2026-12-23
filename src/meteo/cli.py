@@ -17,7 +17,7 @@ from .config import ConfigError, load_config
 from datetime import UTC, date, datetime
 
 from .ingest import (CallBudget, Downloader, FileFetcher, import_history, import_metar, import_observations,
-                     import_regional_rain, update_forecasts)
+                     import_rain_networks, import_regional_rain, update_forecasts)
 from .qc import run_qc
 from .verify import ClosedPeriodError, site_ids, verify
 from .verify import render_markdown as render_verification
@@ -115,7 +115,10 @@ def _run_obs_import(args, func, **kwargs) -> int:
 
 
 def cmd_import_rain(args) -> int:
-    return _run_obs_import(args, import_regional_rain, start_year=args.start_year)
+    print("Rete Umbria")
+    umbria = _run_obs_import(args, import_regional_rain, start_year=args.start_year)
+    print("Reti con dati sotto l'ora")
+    return max(umbria, _run_obs_import(args, import_rain_networks, start_year=args.start_year))
 
 
 def cmd_import_metar(args) -> int:
@@ -205,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
     obs.add_argument("--location", action="append")
     obs.set_defaults(func=cmd_import_observations)
 
-    rain = sub.add_parser("import-rain", help="Importa la pioggia giornaliera della rete Umbria")
+    rain = sub.add_parser("import-rain", help="Importa la pioggia delle reti regionali")
     rain.add_argument("--start-year", type=int)
     rain.set_defaults(func=cmd_import_rain)
 

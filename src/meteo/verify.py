@@ -27,6 +27,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
+from .accumulation import window_end
 from .clock import Clock
 from .config import Config, ConfigError
 from .qc import clip_forecast
@@ -154,28 +155,23 @@ def hourly_pairs(forecasts: pd.DataFrame, obs_hourly: pd.DataFrame, period: Peri
     return pairs.rename(columns={"value_fc": "forecast", "value_obs": "observed"})
 
 
-def rain_day_end(valid_time: pd.Series, day_end_utc_hour: int) -> pd.Series:
-    """Chiusura del giorno pluviometrico a cui appartiene l'accumulo orario dell'ora H.
+def rain_pairs(forecasts: pd.DataFrame, rain: pd.DataFrame, period: Period,
+               hours: int, close_utc_hour: int) -> pd.DataFrame:
+    """Somma delle ore previste su ogni accumulo osservato, solo accumuli completi.
 
-    Il valore dell'ora H è l'accumulo dell'ora precedente: H appartiene al
-    giorno che termina alla prossima chiusura >= H.
+    Il valore previsto dell'ora H è l'accumulo dell'ora precedente: H appartiene
+    all'intervallo che termina alla prossima chiusura >= H.
     """
-    shift = pd.Timedelta(hours=24 - day_end_utc_hour)
-    return (valid_time + shift - pd.Timedelta(seconds=1)).dt.floor("D") + pd.Timedelta(hours=day_end_utc_hour)
-
-
-def daily_rain_pairs(forecasts: pd.DataFrame, rain: pd.DataFrame, period: Period,
-                     day_end_utc_hour: int) -> pd.DataFrame:
-    """Somma delle 24 ore previste sul giorno pluviometrico, solo giorni completi."""
     fc = forecasts[forecasts["variable"] == "precipitation"].copy()
-    fc["day_end"] = rain_day_end(fc["valid_time"], day_end_utc_hour)
+    fc["window_end"] = window_end(fc["valid_time"], hours, close_utc_hour)
     fc["lead_day"] = (fc["lead_hours"] // 24).astype(int)
-    daily = fc.groupby(["model_id", "lead_day", "day_end"]).agg(forecast=("value", "sum"), hours=("value", "size"))
-    daily = daily[daily["hours"] == 24].reset_index()
-    obs = rain[["valid_time", "value"]].rename(columns={"valid_time": "day_end", "value": "observed"})
-    pairs = daily.merge(obs, on="day_end", how="inner")
-    pairs = pairs[(pairs["day_end"] > period.start) & (pairs["day_end"] <= period.end)]
-    return pairs.assign(variable="precipitation_24h", valid_time=pairs["day_end"])
+    totals = fc.groupby(["model_id", "lead_day", "window_end"]).agg(forecast=("value", "sum"), n_hours=("value", "size"))
+    totals = totals[totals["n_hours"] == hours].reset_index()
+    variable = f"precipitation_{hours}h"
+    obs = rain.loc[rain["variable"] == variable, ["valid_time", "value"]]
+    pairs = totals.merge(obs.rename(columns={"valid_time": "window_end", "value": "observed"}), on="window_end")
+    pairs = pairs[(pairs["window_end"] > period.start) & (pairs["window_end"] <= period.end)]
+    return pairs.assign(variable=variable, valid_time=pairs["window_end"])
 
 
 # ----------------------------------------------------------------- metriche
@@ -183,7 +179,7 @@ def apply_exclusions(forecasts: pd.DataFrame, rules: list[dict]) -> tuple[pd.Dat
     """Toglie le previsioni escluse per decisione documentata (config [[verification.exclude]]).
 
     Ogni regola: model_id, variable, after_lead_hours (esclude lead_hours > soglia).
-    I giorni pluviometrici che restano incompleti vengono poi scartati da daily_rain_pairs.
+    I giorni pluviometrici che restano incompleti vengono poi scartati da rain_pairs.
     """
     removed: dict[str, int] = {}
     for r in rules:
@@ -282,6 +278,8 @@ class VerificationResult:
     rain: pd.DataFrame
     common: pd.DataFrame
     rain_common: pd.DataFrame
+    rain_6h: pd.DataFrame  # vuota dove il pluviometro dà solo totali giornalieri
+    rain_6h_common: pd.DataFrame
     clipped: dict
     obs_sources: dict
     excluded: dict
@@ -329,26 +327,45 @@ def verify(config: Config, store: Store, clock: Clock, start: datetime, end: dat
         if len(pairs):
             obs_sources = pairs.groupby(["variable", "obs_source"]).size().to_dict()
 
-    rain = rain_common = pd.DataFrame()
+    rain = rain_common = rain_6h = rain_6h_common = pd.DataFrame()
     if "rain" in site:
         day_end_hour = int(config.regione_umbria["day_end_utc_hour"])
         rain_fc = store.read("forecasts", clock, where={"location_id": site["rain"]})
         rain_fc = rain_fc[rain_fc["variable"] == "precipitation"]
-        rain_day = rain_day_end(rain_fc["valid_time"], day_end_hour)
-        rain_fc = prepare(rain_fc[(rain_day > period.start) & (rain_day <= period.end)])
         rain_obs = _observations(store, clock, site["rain"])
-        rain_obs = rain_obs[rain_obs["variable"] == "precipitation_24h"]
-        rpairs = daily_rain_pairs(rain_fc, rain_obs, period, day_end_hour)
-        rain = rain_metrics(rpairs)
-        rain_common = rain_metrics(common_sample(rpairs))
+        # Intervalli: ore -> ora UTC di chiusura. Le 6 ore solo dove sono osservate (F4).
+        windows = {24: day_end_hour}
+        if (rain_obs["variable"] == "precipitation_6h").any():
+            windows[6] = 0
+        in_period = pd.Series(False, index=rain_fc.index)
+        for hours, close in windows.items():
+            end_time = window_end(rain_fc["valid_time"], hours, close)
+            in_period |= (end_time > period.start) & (end_time <= period.end)
+        rain_fc = prepare(rain_fc[in_period])
+        rpairs = {h: rain_pairs(rain_fc, rain_obs, period, h, close) for h, close in windows.items()}
+        rain, rain_common = rain_metrics(rpairs[24]), rain_metrics(common_sample(rpairs[24]))
+        if 6 in rpairs:
+            rain_6h, rain_6h_common = rain_metrics(rpairs[6]), rain_metrics(common_sample(rpairs[6]))
 
     return VerificationResult(
         site_id=site_id,
         site_name=config.location(site.get("hourly") or site["rain"]).name,
         rain_station=config.location(site["rain"]).station_name if "rain" in site else None,
         period=period, continuous=continuous, direction=direction, rain=rain, common=common,
-        rain_common=rain_common, clipped=clipped, excluded=excluded, obs_sources=obs_sources,
+        rain_common=rain_common, rain_6h=rain_6h, rain_6h_common=rain_6h_common, clipped=clipped, excluded=excluded, obs_sources=obs_sources,
     )
+
+
+def _rain_table(metrics: pd.DataFrame, unit: str) -> list[str]:
+    if metrics.empty:
+        return ["Nessuna coppia.", ""]
+    lines = [f"| Modello | Giorno | {unit} | Bias (mm) | MAE (mm) | Eventi prev./oss. | Successi | Falsi allarmi | Mancati | Errore sì/no |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for _, r in metrics.sort_values(["lead_day", "mae"]).iterrows():
+        lines.append(f"| {r.model_id} | G{r.lead_day} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | "
+                     f"{r.freq_prevista:.0%}/{r.freq_osservata:.0%} | {r.successi} | {r.falsi_allarmi} | "
+                     f"{r.mancati} | {r.brier_si_no:.3f} |")
+    return lines + [""]
 
 
 def render_markdown(res: VerificationResult, generated: datetime) -> str:
@@ -379,11 +396,11 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
               "della metà delle coppie del più completo). Solo qui le differenze tra modelli sono confrontabili;",
               "se gli intervalli al 95% si sovrappongono, la differenza non è dimostrata.", ""]
     cm = res.common
-    if cm is None or cm.empty:
+    if cm.empty and res.rain_common.empty:
         lines += ["Campione comune non disponibile.", ""]
     else:
         for variable, title in names.items():
-            sub = cm[cm["variable"] == variable]
+            sub = cm[cm["variable"] == variable] if len(cm) else cm
             if sub.empty:
                 continue
             lines += [f"### {title}", "", "| Giorno | Modello | Ore comuni | Bias | MAE | RMSE |",
@@ -392,9 +409,11 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
                 ci = "" if np.isnan(r.rmse_lo) else f" ({r.rmse_lo:.2f}-{r.rmse_hi:.2f})"
                 lines.append(f"| G{r.lead_day} | {r.model_id} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | {r.rmse:.2f}{ci} |")
             lines.append("")
-        rc = res.rain_common
-        if rc is not None and not rc.empty:
-            lines += ["### Pioggia 24 h (giorni comuni)", "", "| Giorno | Modello | Giorni | Bias | MAE | Errore sì/no |",
+        for title, unit, rc in (("Pioggia 24 h (giorni comuni)", "Giorni", res.rain_common),
+                                ("Pioggia 6 h (intervalli comuni)", "Intervalli", res.rain_6h_common)):
+            if rc.empty:
+                continue
+            lines += [f"### {title}", "", f"| Giorno | Modello | {unit} | Bias | MAE | Errore sì/no |",
                       "| --- | --- | --- | --- | --- | --- |"]
             for _, r in rc.sort_values(["lead_day", "mae"]).iterrows():
                 lines.append(f"| G{r.lead_day} | {r.model_id} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | {r.brier_si_no:.3f} |")
@@ -410,16 +429,11 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
     lines += [f"## Pioggia in 24 ore, stazione {res.rain_station or 'assente'} (giorno 23-23 UTC, soglia evento 1 mm)", ""]
     if res.rain_station is None:
         lines += ["Nessun pluviometro configurato: pioggia non verificata.", ""]
-    elif res.rain.empty:
-        lines += ["Nessuna coppia.", ""]
     else:
-        lines += ["| Modello | Giorno | Giorni | Bias (mm) | MAE (mm) | Eventi prev./oss. | Successi | Falsi allarmi | Mancati | Errore sì/no |",
-                  "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
-        for _, r in res.rain.sort_values(["lead_day", "mae"]).iterrows():
-            lines.append(f"| {r.model_id} | G{r.lead_day} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | "
-                         f"{r.freq_prevista:.0%}/{r.freq_osservata:.0%} | {r.successi} | {r.falsi_allarmi} | "
-                         f"{r.mancati} | {r.brier_si_no:.3f} |")
-        lines.append("")
+        lines += _rain_table(res.rain, "Giorni")
+    if not res.rain_6h.empty:
+        lines += ["## Pioggia in 6 ore (00, 06, 12, 18 UTC, soglia evento 1 mm)", ""]
+        lines += _rain_table(res.rain_6h, "Intervalli")
     lines += ["## Note", "",
               f"- Valori previsti riportati al limite fisico (nel periodo e nelle variabili confrontate): {res.clipped or 'nessuno'}.",
               f"- Previsioni escluse per decisione documentata (valori orari tolti nel periodo): {res.excluded or 'nessuna'}.",

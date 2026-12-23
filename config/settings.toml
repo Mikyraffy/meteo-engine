@@ -35,6 +35,16 @@ day_end_utc_hour = 23
 # (file aggiornato il 14/12/2026 con dati fino al 30/11). STIMA prudente.
 publication_day = 15
 
+[rain_networks]
+# Pluviometri con dati sotto l'ora (F4 e F5, 2026-12-23): ARPA Lombardia e
+# Provincia di Bolzano, licenza CC0. Accumuli di 6 e 24 ore solo se completi.
+# Il giorno si chiude a [regione_umbria].day_end_utc_hour anche qui.
+start_year = 2024
+# STIMA prudente: i dati grezzi escono entro poche ore.
+availability_delay_hours = 24
+# Un periodo concluso si riscarica finché non sono passati questi giorni.
+settle_days = 45
+
 [ogimet]
 # METAR da OGIMET per vento, punto di rugiada e QNH (approvato il 2026-12-20)
 # dove Meteostat è incompleto; dal 2024 per il punto di rugiada (approvato il
@@ -60,7 +70,7 @@ variable = "precipitation"
 after_lead_hours = 120
 
 # Località verificate. `hourly` = stazione per le variabili orarie, `rain` =
-# pluviometro per la pioggia in 24 ore; quella assente non è verificata.
+# pluviometro per la pioggia (24 ore, e 6 ore se la rete le permette); quella assente non è verificata.
 [[verification.site]]
 id = "perugia"
 hourly = "perugia"
@@ -73,10 +83,12 @@ rain = "corciano"
 [[verification.site]]
 id = "milano"
 hourly = "milano"
+rain = "milano_pioggia"
 
 [[verification.site]]
 id = "bolzano"
 hourly = "bolzano"
+rain = "bolzano_pioggia"
 
 [[verification.site]]
 id = "venezia"
@@ -119,6 +131,7 @@ pressure_msl = [940.0, 1060.0]
 pressure_qnh = [940.0, 1060.0]
 wind_speed_10m = [0.0, 60.0]
 wind_direction_10m = [0.0, 360.0]
+precipitation_6h = [0.0, 400.0]
 precipitation_24h = [0.0, 400.0]
 cloud_cover_oktas = [0.0, 8.0]
 
