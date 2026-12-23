@@ -245,10 +245,10 @@ def import_history(config: Config, store: Store, clock: Clock, downloader: Downl
     end = min(end, (clock.now - timedelta(days=1)).date())
     locations = [config.location(i) for i in location_ids] if location_ids else list(config.active_locations)
     models = [config.model(i) for i in model_ids] if model_ids else list(config.models)
-    variables = list(config.parameters)
     done = _done_hashes(store, clock)
     summary = IngestSummary()
     for loc in locations:
+        variables = config.variables_for(loc)
         for model in models:
             for a, b in _month_chunks(start, end):
                 request = om.previous_runs_request(loc, model, variables, a, b)
@@ -266,9 +266,9 @@ def import_history(config: Config, store: Store, clock: Clock, downloader: Downl
 
 def update_forecasts(config: Config, store: Store, clock: Clock, downloader: Downloader) -> IngestSummary:
     """Scarica l'ultima corsa di ogni modello per le località attive."""
-    variables = list(config.parameters)
     summary = IngestSummary()
     for loc in config.active_locations:
+        variables = config.variables_for(loc)
         for model in config.models:
             request = om.forecast_request(loc, model, variables)
             try:
@@ -522,7 +522,7 @@ def import_regional_rain(config: Config, store: Store, clock: Clock, fetcher: Fi
 
 
 def import_metar(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
-                 start: date | None = None) -> ObservationSummary:
+                 start: date | None = None, location_ids: list[str] | None = None) -> ObservationSummary:
     """METAR da OGIMET, un mese per richiesta, con pause lunghe tra le richieste."""
     cfg = config.ogimet
     start = start or date.fromisoformat(cfg["start_date"])
@@ -532,7 +532,7 @@ def import_metar(config: Config, store: Store, clock: Clock, fetcher: FileFetche
     columns = store._schema("observations").column_names
     summary = ObservationSummary()
     first_request = True
-    for loc_id in cfg["locations"]:
+    for loc_id in location_ids or cfg["locations"]:
         loc = config.location(loc_id)
         if not loc.station_icao:
             summary.messages.append(f"{loc.id}: codice ICAO mancante")

@@ -105,13 +105,13 @@ def make_fetcher(config, store, session, when=NOW):
 def test_import_e_ripresa(config, store):
     session = FakeSession({2025: sample(2025), 2026: sample(2026)})
     clock = Clock.at(NOW)
-    s = import_observations(config, store, clock, make_fetcher(config, store, session))
+    s = import_observations(config, store, clock, make_fetcher(config, store, session), location_ids=["perugia"])
     assert s.files_downloaded == 2 and s.files_missing == 1  # 2024 assente
     assert s.rows_written > 0 and s.failed == 0
     first = s.rows_written
     # Seconda esecuzione: gli anni chiusi non si riscaricano, l'anno in corso sì,
     # ma senza duplicare valori identici.
-    s2 = import_observations(config, store, clock, make_fetcher(config, store, session))
+    s2 = import_observations(config, store, clock, make_fetcher(config, store, session), location_ids=["perugia"])
     assert s2.files_skipped_cached == 2  # 2024 (404) e 2025, scaricati dopo la chiusura
     assert s2.files_downloaded == 1 and s2.rows_written == 0
     assert store.count("observations") == first
@@ -119,10 +119,12 @@ def test_import_e_ripresa(config, store):
 
 def test_revisione_disponibile_solo_dal_download(config, store):
     later = NOW + timedelta(days=30)
-    import_observations(config, store, Clock.at(NOW), make_fetcher(config, store, FakeSession({2026: sample()})))
+    import_observations(config, store, Clock.at(NOW), make_fetcher(config, store, FakeSession({2026: sample()})),
+                        location_ids=["perugia"])
     revised = gzip.compress(gzip.decompress(sample()).replace(b"19,10,7.0,metar", b"19,10,6.0,isd_lite"))
     import_observations(config, store, Clock.at(later),
-                        make_fetcher(config, store, FakeSession({2026: revised}), when=later))
+                        make_fetcher(config, store, FakeSession({2026: revised}), when=later),
+                        location_ids=["perugia"])
     valid = datetime(2026, 12, 19, 10, tzinfo=UTC)
 
     def temp_at(moment):

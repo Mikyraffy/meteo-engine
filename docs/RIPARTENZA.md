@@ -1,6 +1,6 @@
 # Punto di ripartenza
 
-Aggiornato al 21 dicembre 2026. Da leggere per primo in una nuova chat.
+Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 
 ## Regole del progetto
 
@@ -39,14 +39,15 @@ Aggiornato al 21 dicembre 2026. Da leggere per primo in una nuova chat.
 - **E1** (20 dic) ECMWF IFS 0,25° (`ecmwf_ifs025`) aggiunto come serie separata, stessa famiglia `ecmwf`: copre i giorni 1-7 da febbraio 2024; la 9 km (`ecmwf_ifs`) ha i giorni 1-7 solo da ottobre 2025 ed entra nei pesi con 2 anni di storico. Mai cucire le due serie.
 - **E2** (21 dic) Pioggia GFS oltre 120 h esclusa da metriche e pesi: dal giorno 5 i blocchi di 3 ore risultano divisi per 3 troppo spesso (totali circa un terzo del dovuto, probabile problema a monte su Open-Meteo). Regola in `config/settings.toml` `[[verification.exclude]]`; i dati restano in archivio, nulla viene modificato.
 - **Passo 3, regole approvate (20-21 dic):** Meteostat solo righe `isd_lite`/`metar` (niente MOSMIX né valori futuri); la pressione Meteostat è QNH (`pressure_qnh`). Pioggia dalla rete Regione Umbria solo giornaliera (24 h; 6 h sospese), punto `perugia_pioggia` = Ponte Felcino 354200. METAR OGIMET di LIRZ dal 2024 per vento e punto di rugiada. Pluviometro di Corciano 485200 tenuto così com'è (totali circa doppi delle vicine: decisione di Michele, non correggere né sostituire). Controllo qualità v1 (etichette valid/suspect/invalid, mai modificare i valori; previsioni impossibili riportate al limite fisico); regola "temperatura costante 24 h" lasciata invariata. Metriche del passo 3 solo sul 2024; il codice rifiuta i periodi chiusi (`open_until = "2025-01-01"`). Confronto tra modelli su campione comune (modelli con almeno metà delle coppie del più completo, ore in cui sono tutti presenti, minimo 3).
+- **F1-F7** (23 dic, [documento](https://claude.ai/artifact/8QSpGtBFTUL763qZ9M9snZ)): **F1** passo 3 chiuso come ACCEPTABLE. **F2** pressione osservata al livello del mare ricavata da QNH, quota e temperatura (+0,5 hPa ai QNH da METAR, troncati). **F3** umidità relativa da temperatura e rugiada, stessa formula su previsioni e osservazioni. **F4** pioggia a 6 ore solo dove i dati sono sotto l'ora. **F5** METAR OGIMET per gli 8 aeroporti, pioggia regionale a ondate: prima Milano, Bolzano, Roma, Bari; poi Bologna, Palermo, Venezia, Napoli dopo verifica di accesso e licenza. **F6** Corciano solo pioggia. **F7** origini Meteostat `ghcnh` e `dwd_poi` ammesse solo se concordano con i METAR; la pioggia `dwd_poi` MAI (segna sempre 0,0).
 - **A1** gira sul PC Windows di Michele. **A2** questo repository privato. **A3** Python 3.12 + uv. **A4** Utilità di pianificazione di Windows. **A5** richieste HTTP dirette (requests). **A6** backup su disco esterno. **A7** primi passi solo su Perugia.
 
 ## Ordine di sviluppo (Fase 4)
 
 1. ✅ Fondamenta: configurazione, store, orologio "adesso", registro esecuzioni, test anti-leakage.
 2. ✅ Previsioni Open-Meteo: 11 modelli a Perugia 2024-2026 (incluso `ecmwf_ifs025`), più Ponte Felcino per la pioggia.
-3. ✅ (da chiudere formalmente con Michele) Osservazioni, controllo qualità, coppie e metriche per modello a Perugia sul 2024. PR 1-9 unite in `main`.
-4. Tutte le 10 località; stazione regionale per Corciano.
+3. ✅ Osservazioni, controllo qualità, coppie e metriche per modello a Perugia sul 2024. Chiuso il 23 dicembre come ACCEPTABLE (F1).
+4. ⏳ Tutte le 10 località; stazione regionale per Corciano. In corso dal 23 dicembre.
 5. Correzione del bias e primo backtesting sul 2025.
 6. Pesi dinamici e confronto con i pesi uguali.
 7. Calibrazione e incertezza.
@@ -63,18 +64,23 @@ Aggiornato al 21 dicembre 2026. Da leggere per primo in una nuova chat.
 
 ## Punti aperti
 
-- Chiudere il passo 3 con Michele (presentare la sintesi e chiedere l'ok per il passo 4).
-- Pressione: verifica rinviata (osservato QNH, previsto MSL). Proposta da sottoporre: scaricare `surface_pressure` da Open-Meteo e confrontare con QNH ridotto, oppure ricavare la pressione alla stazione.
-- Umidità relativa senza coppie: le previsioni di umidità non sono in archivio. Da decidere se scaricarle o derivarle da temperatura e punto di rugiada.
-- Pioggia 6 h sospesa (la rete Umbria pubblica solo dati giornalieri).
-- Rapporto di verifica: i conteggi "previsioni escluse" e "valori riportati al limite" sono sull'intero archivio, non solo sul periodo; correzione estetica da fare.
+- Pioggia 6 h sospesa in Umbria (solo dati giornalieri).
+- Coordinate e quote degli 8 aeroporti da confermare con WMO OSCAR (`verified = false`). La quota di Bolzano in Meteostat (1459 m) è errata: si usa 240 m.
+- Fonti di pioggia da confermare (accesso e licenza): Bologna, Palermo, Venezia, Napoli. Licenza da confermare per Milano e Bari.
 - Ora di emissione delle previsioni storiche stimata (`issue_time_exact = false`).
 - Pioggia GFS oltre 120 h: eventuale segnalazione a Open-Meteo solo con l'ok di Michele.
 
+## Osservazioni Meteostat nelle altre città (misurate il 23 dicembre 2026)
+
+- Con `isd_lite` e `metar` la temperatura 2024 è completa al 95-100% (Bolzano 82%); nel 2026 è quasi vuota in 6 aeroporti su 8, dove i dati arrivano da `ghcnh` o `dwd_poi`.
+- La pressione è QNH per `metar` (troncata all'hPa), `isd_lite` e `ghcnh` (con decimali): lo mostra il confronto tra ore vicine a Bolzano, Roma e Napoli. `dwd_poi` non è ancora verificata.
+
 ## Prossimo passo concreto
 
-1. Presentare a Michele la sintesi del passo 3 (`rapporti/passo3-campione-comune-2024.md`) e chiedere l'ok per chiuderlo.
-2. Proporre il piano del passo 4 (altre 9 località, osservazioni per ciascuna, stazione regionale per Corciano) con le decisioni da approvare, e la proposta sulla pressione.
+1. Sul PC, un import alla volta: `import-observations`, `import-metar`, `qc`, poi `import-history` (circa 5 giorni di limiti Open-Meteo per gli 8 aeroporti e Corciano).
+2. Confrontare `ghcnh` e `dwd_poi` con i METAR OGIMET (F7) e presentare l'esito.
+3. Adattatori di pioggia della seconda ondata: Milano, Bolzano, Roma, Bari.
+4. `verify` sul 2024 per tutti i siti e rapporto del passo 4.
 
 ## Come si lavora (pratica)
 
@@ -90,6 +96,5 @@ Aggiornato al 21 dicembre 2026. Da leggere per primo in una nuova chat.
   `$env:Path = "C:\Users\Michele\.local\bin;C:\Program Files\Git\cmd;$env:Path"; $env:UV_PYTHON_INSTALL_DIR = "C:\Users\Michele\.uv-python"`
   (la seconda variabile andrebbe resa permanente). Python del Microsoft Store non serve: uv gestisce Python 3.12.
 - L'ora di emissione delle previsioni storiche è ricostruita da cadenze **stimate** in `config/models.toml` (`issue_time_exact = false`): da confrontare con l'archivio proprio.
-- Le coordinate delle stazioni in `config/locations.toml` sono `verified = false` fino ai passi 3–4.
 - `data/` non è nel repository; va nel backup su disco esterno (A6).
 - DuckDB 2.x: usare `con.sql(...).to_arrow_table()`.

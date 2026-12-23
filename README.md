@@ -6,7 +6,7 @@ le osservazioni, corregge i bias, attribuisce pesi dinamici e produce una
 previsione con incertezza calibrata.
 
 La progettazione è nei documenti di Fase 1, 2 e 3 del progetto. Il codice
-segue l'ordine di sviluppo della Fase 3. Stato: **passo 2** (previsioni Open-Meteo).
+segue l'ordine di sviluppo della Fase 3. Stato: **passo 4** (tutte le località).
 
 ## Requisiti
 

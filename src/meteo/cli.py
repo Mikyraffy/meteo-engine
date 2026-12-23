@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime
 from .ingest import (CallBudget, Downloader, FileFetcher, import_history, import_metar, import_observations,
                      import_regional_rain, update_forecasts)
 from .qc import run_qc
-from .verify import ClosedPeriodError, verify
+from .verify import ClosedPeriodError, site_ids, verify
 from .verify import render_markdown as render_verification
 from .report import render_markdown
 from .runs import RunRegistry
@@ -120,7 +120,7 @@ def cmd_import_rain(args) -> int:
 
 def cmd_import_metar(args) -> int:
     start = date.fromisoformat(args.start) if args.start else None
-    return _run_obs_import(args, import_metar, start=start)
+    return _run_obs_import(args, import_metar, start=start, location_ids=args.location or None)
 
 
 def cmd_qc(args) -> int:
@@ -148,15 +148,17 @@ def cmd_verify(args) -> int:
     end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
     try:
         with RunRegistry(store, config).run("maintenance", clock):
-            res = verify(config, store, clock, start, end)
+            results = [verify(config, store, clock, start, end, site_id=site)
+                       for site in (args.site or site_ids(config))]
     except ClosedPeriodError as exc:
         print(f"Rifiutato: {exc}", file=sys.stderr)
         return 4
     out_dir = config.root / "reports"
     out_dir.mkdir(exist_ok=True)
-    path = out_dir / f"verifica-perugia-{start:%Y%m%d}-{end:%Y%m%d}.md"
-    path.write_text(render_verification(res, datetime.now(UTC)), encoding="utf-8")
-    print(f"Rapporto scritto: {path}")
+    for res in results:
+        path = out_dir / f"verifica-{res.site_id}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+        path.write_text(render_verification(res, datetime.now(UTC)), encoding="utf-8")
+        print(f"Rapporto scritto: {path}")
     return 0
 
 
@@ -209,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
 
     met = sub.add_parser("import-metar", help="Importa i METAR da OGIMET (una richiesta al mese, con pause)")
     met.add_argument("--start", help="Data di inizio AAAA-MM-GG (predefinita: settings.toml)")
+    met.add_argument("--location", action="append", help="Id località (ripetibile); predefinite: settings.toml")
     met.set_defaults(func=cmd_import_metar)
 
     sub.add_parser("qc", help="Controllo qualità delle osservazioni (regole in settings.toml)").set_defaults(func=cmd_qc)
@@ -216,6 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     ver = sub.add_parser("verify", help="Metriche dei modelli contro le osservazioni (solo periodi aperti)")
     ver.add_argument("--start", default="2024-01-01")
     ver.add_argument("--end", default="2025-01-01", help="Esclusa")
+    ver.add_argument("--site", action="append", help="Sito di verifica (ripetibile); predefiniti: tutti")
     ver.set_defaults(func=cmd_verify)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)

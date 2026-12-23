@@ -34,6 +34,8 @@ class Location:
     # Identificativo della stazione presso la fonte delle osservazioni.
     station_id: str | None = None
     notes: str | None = None
+    # Variabili da scaricare per questo punto; assenti = tutti i parametri attivi.
+    variables: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,12 @@ class Config:
                 return loc
         raise ConfigError(f"Località sconosciuta: {location_id}")
 
+    def variables_for(self, location: Location) -> list[str]:
+        """Parametri da scaricare per la località, nell'ordine di ``parameters``."""
+        if location.variables is None:
+            return list(self.parameters)
+        return [v for v in self.parameters if v in location.variables]
+
     @property
     def active_locations(self) -> tuple[Location, ...]:
         return tuple(loc for loc in self.locations if loc.active)
@@ -107,6 +115,9 @@ def _check_unique(items, what: str) -> None:
 
 def _build_location(raw: dict) -> Location:
     try:
+        raw = dict(raw)
+        if "variables" in raw:
+            raw["variables"] = tuple(raw["variables"])
         loc = Location(**raw)
     except TypeError as exc:
         raise ConfigError(f"Località non valida {raw.get('id')!r}: {exc}") from exc
@@ -140,10 +151,22 @@ def load_config(root: Path | str) -> Config:
     if not models:
         raise ConfigError("Nessun modello configurato")
 
+    parameters = tuple(settings["parameters"]["enabled"])
+    for loc in locations:
+        unknown = set(loc.variables or ()) - set(parameters)
+        if unknown or loc.variables == ():
+            raise ConfigError(f"Variabili non valide per {loc.id!r}: {sorted(unknown) or 'elenco vuoto'}")
+    verification = dict(settings.get("verification", {}))
+    location_ids = {loc.id for loc in locations}
+    for site in verification.get("site", []):
+        points = {site[k] for k in ("hourly", "rain") if k in site}
+        if not points or points - location_ids:
+            raise ConfigError(f"Sito di verifica non valido: {site}")
+
     return Config(
         root=root,
         data_dir=root / settings["storage"]["data_dir"],
-        parameters=tuple(settings["parameters"]["enabled"]),
+        parameters=parameters,
         locations=locations,
         models=models,
         open_meteo=dict(settings.get("open_meteo", {})),
@@ -151,6 +174,6 @@ def load_config(root: Path | str) -> Config:
         regione_umbria=dict(settings.get("regione_umbria", {})),
         ogimet=dict(settings.get("ogimet", {})),
         qc=dict(settings.get("qc", {})),
-        verification=dict(settings.get("verification", {})),
+        verification=verification,
         hash=config_hash(config_dir),
     )

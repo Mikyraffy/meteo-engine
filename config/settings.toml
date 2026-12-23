@@ -40,7 +40,8 @@ publication_day = 15
 # dove Meteostat è incompleto; dal 2024 per il punto di rugiada (approvato il
 # 2026-12-21). Server a banda limitata: una richiesta al mese
 # di dati e pause lunghe. Citare OGIMET (https://www.ogimet.com) come fonte.
-locations = ["perugia"]
+# Gli altri aeroporti sono stati approvati il 2026-12-23 (F5).
+locations = ["perugia", "milano", "bolzano", "venezia", "bologna", "roma", "napoli", "bari", "palermo"]
 start_date = "2024-01-01"
 pause_seconds = 20
 availability_delay_hours = 1
@@ -49,8 +50,6 @@ availability_delay_hours = 1
 # Periodi (S7): 2024 avvio, 2025 validazione, 2026 test chiuso.
 # Metriche consentite solo prima di questa data (approvato il 2026-12-21).
 open_until = "2025-01-01"
-hourly_location = "perugia"
-rain_location = "perugia_pioggia"
 
 # Esclusioni approvate da Michele (2026-12-21): pioggia GFS oltre 120 h circa un
 # terzo del dovuto (blocchi di 3 ore divisi per 3 troppo spesso). Esclusa da
@@ -59,6 +58,49 @@ rain_location = "perugia_pioggia"
 model_id = "gfs"
 variable = "precipitation"
 after_lead_hours = 120
+
+# Località verificate. `hourly` = stazione per le variabili orarie, `rain` =
+# pluviometro per la pioggia in 24 ore; quella assente non è verificata.
+[[verification.site]]
+id = "perugia"
+hourly = "perugia"
+rain = "perugia_pioggia"
+
+[[verification.site]]
+id = "corciano"
+rain = "corciano"
+
+[[verification.site]]
+id = "milano"
+hourly = "milano"
+
+[[verification.site]]
+id = "bolzano"
+hourly = "bolzano"
+
+[[verification.site]]
+id = "venezia"
+hourly = "venezia"
+
+[[verification.site]]
+id = "bologna"
+hourly = "bologna"
+
+[[verification.site]]
+id = "roma"
+hourly = "roma"
+
+[[verification.site]]
+id = "napoli"
+hourly = "napoli"
+
+[[verification.site]]
+id = "bari"
+hourly = "bari"
+
+[[verification.site]]
+id = "palermo"
+hourly = "palermo"
 
 [qc]
 # Regole di controllo qualità v1 (approvate da Michele il 2026-12-20).

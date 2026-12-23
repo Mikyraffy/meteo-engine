@@ -124,3 +124,72 @@ def test_conteggi_solo_nel_periodo_e_sulle_variabili_confrontate(config, store):
     res = verify(config, store, Clock.at(datetime(2026, 12, 21, tzinfo=UTC)), START, END, n_boot=10)
     assert res.clipped == {"precipitation": 1}
     assert res.excluded == {"gfs precipitation > 120 h": 2}
+
+
+def test_umidita_da_temperatura_e_rugiada():
+    from meteo.verify import relative_humidity
+    assert relative_humidity(20.0, 20.0) == pytest.approx(100.0)
+    assert relative_humidity(20.0, 9.3) == pytest.approx(50.0, abs=0.3)  # valore da tabelle psicrometriche
+    assert relative_humidity(10.0, 11.0) == 100.0
+
+
+def test_pressione_msl_da_qnh():
+    from meteo.verify import msl_from_qnh
+    assert msl_from_qnh(1015.0, 10.0, 0.0) == pytest.approx(1015.0)
+    # In atmosfera standard QNH e pressione al livello del mare coincidono.
+    assert msl_from_qnh(1013.25, 15.0 - 0.0065 * 211, 211.0) == pytest.approx(1013.25, abs=0.02)
+    # Aria fredda più densa: pressione ridotta più alta del QNH; aria calda il contrario.
+    assert msl_from_qnh(1015.0, -5.0, 211.0) == pytest.approx(1016.8, abs=0.1)
+    assert msl_from_qnh(1015.0, 35.0, 211.0) == pytest.approx(1013.2, abs=0.1)
+
+
+def test_osservazioni_derivate_stessa_fonte_e_ora():
+    from meteo.verify import derive_observations
+    o = obs_rows([("ogimet_metar", "2024-06-01 10:20", "temperature_2m", 20.0),
+                  ("ogimet_metar", "2024-06-01 10:20", "dew_point_2m", 20.0),
+                  ("ogimet_metar", "2024-06-01 10:20", "pressure_qnh", 1015.0),
+                  ("meteostat", "2024-06-01 10:00", "temperature_2m", 20.0),
+                  ("meteostat", "2024-06-01 10:00", "relative_humidity_2m", 55.0),  # sostituita, qui non derivabile
+                  ("meteostat", "2024-06-01 10:00", "pressure_qnh", 1015.2),
+                  ("meteostat", "2024-06-01 11:00", "pressure_qnh", 1015.0)])  # senza temperatura: niente riduzione
+    o["origin"] = ["metar", "metar", "metar", "isd_lite", "isd_lite", "isd_lite", "metar"]
+    d = derive_observations(o, 0.0)
+    rh = d[d["variable"] == "relative_humidity_2m"]
+    assert rh["value"].tolist() == [100.0] and rh["source"].tolist() == ["ogimet_metar"]
+    msl = d[d["variable"] == "pressure_msl"].set_index("source")["value"]
+    assert len(msl) == 2
+    assert msl["ogimet_metar"] == pytest.approx(1015.5)  # METAR troncato: +0,5
+    assert msl["meteostat"] == pytest.approx(1015.2)     # con decimali: nessuna correzione
+
+
+def test_sito_senza_pluviometro_e_sito_solo_pioggia(config, store):
+    clock = Clock.at(datetime(2026, 12, 21, tzinfo=UTC))
+    text = render_markdown(verify(config, store, clock, START, END, site_id="milano", n_boot=10), clock.now)
+    assert "a Milano" in text and "pioggia non verificata" in text
+    res = verify(config, store, clock, START, END, site_id="corciano", n_boot=10)
+    assert res.rain_station == "Corciano" and res.continuous.empty
+    render_markdown(res, clock.now)
+
+
+def test_verifica_completa_pressione_e_umidita(config, store):
+    """Dall'archivio al risultato: le grandezze derivate arrivano alle metriche."""
+    valid = pd.Timestamp("2024-06-01 10:00", tz="UTC")
+    issue = valid - pd.Timedelta(hours=24)
+    units = {"temperature_2m": "degC", "dew_point_2m": "degC", "pressure_msl": "hPa", "pressure_qnh": "hPa"}
+    fc = pd.DataFrame([{"source": "open_meteo_previous_runs", "model_id": "gfs", "location_id": "venezia",
+                        "issue_time": issue, "issue_time_exact": False, "available_time": issue, "valid_time": valid,
+                        "lead_hours": 24.0, "variable": v, "value": x, "unit": units[v], "download_id": "d",
+                        "ingested_at": issue}
+                       for v, x in (("temperature_2m", 21.0), ("dew_point_2m", 21.0), ("pressure_msl", 1017.5))])
+    store.write("forecasts", fc)
+    t = valid + pd.Timedelta(minutes=20)
+    obs = pd.DataFrame([{"source": "ogimet_metar", "station_id": "16105", "location_id": "venezia", "valid_time": t,
+                         "variable": v, "value": x, "unit": units[v], "origin": "metar", "qc_flag": "valid",
+                         "qc_reason": "", "available_time": t, "retrieved_time": t, "download_id": "d",
+                         "ingested_at": t}
+                        for v, x in (("temperature_2m", 20.0), ("dew_point_2m", 9.3), ("pressure_qnh", 1015.0))])
+    store.write("observations", obs)
+    res = verify(config, store, Clock.at(datetime(2026, 12, 21, tzinfo=UTC)), START, END, site_id="venezia", n_boot=10)
+    bias = res.continuous.set_index("variable")["bias"]
+    assert bias["pressure_msl"] == pytest.approx(2.0, abs=0.05)
+    assert bias["relative_humidity_2m"] == pytest.approx(50.0, abs=0.3)
