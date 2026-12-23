@@ -85,15 +85,21 @@ def hourly_pairs(forecasts: pd.DataFrame, obs_hourly: pd.DataFrame, period: Peri
     return pairs.rename(columns={"value_fc": "forecast", "value_obs": "observed"})
 
 
+def rain_day_end(valid_time: pd.Series, day_end_utc_hour: int) -> pd.Series:
+    """Chiusura del giorno pluviometrico a cui appartiene l'accumulo orario dell'ora H.
+
+    Il valore dell'ora H è l'accumulo dell'ora precedente: H appartiene al
+    giorno che termina alla prossima chiusura >= H.
+    """
+    shift = pd.Timedelta(hours=24 - day_end_utc_hour)
+    return (valid_time + shift - pd.Timedelta(seconds=1)).dt.floor("D") + pd.Timedelta(hours=day_end_utc_hour)
+
+
 def daily_rain_pairs(forecasts: pd.DataFrame, rain: pd.DataFrame, period: Period,
                      day_end_utc_hour: int) -> pd.DataFrame:
     """Somma delle 24 ore previste sul giorno pluviometrico, solo giorni completi."""
     fc = forecasts[forecasts["variable"] == "precipitation"].copy()
-    # Il valore dell'ora H è l'accumulo dell'ora precedente: H appartiene al
-    # giorno che termina alla prossima chiusura >= H.
-    shift = pd.Timedelta(hours=24 - day_end_utc_hour)
-    fc["day_end"] = (fc["valid_time"] + shift - pd.Timedelta(seconds=1)).dt.floor("D") + pd.Timedelta(
-        hours=day_end_utc_hour)
+    fc["day_end"] = rain_day_end(fc["valid_time"], day_end_utc_hour)
     fc["lead_day"] = (fc["lead_hours"] // 24).astype(int)
     daily = fc.groupby(["model_id", "lead_day", "day_end"]).agg(forecast=("value", "sum"), hours=("value", "size"))
     daily = daily[daily["hours"] == 24].reset_index()
@@ -215,7 +221,11 @@ def verify(config: Config, store: Store, clock: Clock, start: datetime, end: dat
     vcfg = config.verification
     clipped: dict[str, int] = {}
 
+    # Si restringe al periodo e alle variabili confrontate PRIMA di limiti ed
+    # esclusioni, così i conteggi del rapporto riguardano solo ciò che si verifica.
     fc = store.read("forecasts", clock, where={"location_id": vcfg["hourly_location"]})
+    fc = fc[fc["variable"].isin(HOURLY_VARIABLES)
+            & (fc["valid_time"] >= period.start) & (fc["valid_time"] < period.end)]
     fc, c1 = clip_forecast(fc)
     rules = list(vcfg.get("exclude", []))
     fc, e1 = apply_exclusions(fc, rules)
@@ -223,12 +233,16 @@ def verify(config: Config, store: Store, clock: Clock, start: datetime, end: dat
     obs_h = hourly_observations(obs, config.qc)
     pairs = hourly_pairs(fc, obs_h, period)
 
+    day_end_hour = int(config.regione_umbria["day_end_utc_hour"])
     rain_fc = store.read("forecasts", clock, where={"location_id": vcfg["rain_location"]})
+    rain_fc = rain_fc[rain_fc["variable"] == "precipitation"]
+    rain_day = rain_day_end(rain_fc["valid_time"], day_end_hour)
+    rain_fc = rain_fc[(rain_day > period.start) & (rain_day <= period.end)]
     rain_fc, c2 = clip_forecast(rain_fc)
     rain_fc, e2 = apply_exclusions(rain_fc, rules)
     rain_obs = _observations(store, clock, vcfg["rain_location"])
     rain_obs = rain_obs[rain_obs["variable"] == "precipitation_24h"]
-    rpairs = daily_rain_pairs(rain_fc, rain_obs, period, int(config.regione_umbria["day_end_utc_hour"]))
+    rpairs = daily_rain_pairs(rain_fc, rain_obs, period, day_end_hour)
     for d in (c1, c2):
         for k, v in d.items():
             clipped[k] = clipped.get(k, 0) + v
@@ -317,8 +331,8 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
                          f"{r.mancati} | {r.brier_si_no:.3f} |")
         lines.append("")
     lines += ["## Note", "",
-              f"- Valori previsti riportati al limite fisico: {res.clipped or 'nessuno'}.",
-              f"- Previsioni escluse per decisione documentata (valori orari tolti): {res.excluded or 'nessuna'}.",
+              f"- Valori previsti riportati al limite fisico (nel periodo e nelle variabili confrontate): {res.clipped or 'nessuno'}.",
+              f"- Previsioni escluse per decisione documentata (valori orari tolti nel periodo): {res.excluded or 'nessuna'}.",
               f"- Origine delle osservazioni orarie: {res.obs_sources or 'nessuna'}.",
               "- Pressione non verificata: il riferimento osservato è il QNH (verifica rinviata).",
               "- Temperatura e punto di rugiada osservati sono al grado intero: l'arrotondamento aggiunge",

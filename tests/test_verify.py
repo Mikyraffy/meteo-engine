@@ -104,3 +104,23 @@ def test_esclusione_pioggia_gfs_oltre_120h(config):
     # La temperatura GFS oltre 120 h resta.
     t = fc.assign(variable="temperature_2m")
     assert len(apply_exclusions(t, rules)[0]) == 4
+
+
+def test_conteggi_solo_nel_periodo_e_sulle_variabili_confrontate(config, store):
+    def rows(location, variable, valid, value):
+        valid = pd.Timestamp(valid, tz="UTC")
+        issue = valid - pd.Timedelta(hours=144)
+        return {"source": "open_meteo_previous_runs", "model_id": "gfs", "location_id": location,
+                "issue_time": issue, "issue_time_exact": False, "available_time": issue, "valid_time": valid,
+                "lead_hours": 144.0, "variable": variable, "value": value, "unit": "mm", "download_id": "d",
+                "ingested_at": issue}
+    store.write("forecasts", pd.DataFrame([
+        rows("perugia_pioggia", "precipitation", "2024-06-01 12:00", -0.1),  # contato
+        rows("perugia_pioggia", "precipitation", "2024-12-31 23:00", 1.0),   # ultimo giorno pluviometrico: contato
+        rows("perugia_pioggia", "precipitation", "2025-01-01 00:00", -0.1),  # giorno che chiude nel 2025: fuori
+        rows("perugia_pioggia", "cloud_cover", "2024-06-01 12:00", 101.0),   # variabile non confrontata qui
+        rows("perugia", "precipitation", "2024-06-01 12:00", -0.1),          # pioggia verificata solo al pluviometro
+    ]))
+    res = verify(config, store, Clock.at(datetime(2026, 12, 21, tzinfo=UTC)), START, END, n_boot=10)
+    assert res.clipped == {"precipitation": 1}
+    assert res.excluded == {"gfs precipitation > 120 h": 2}
