@@ -35,22 +35,42 @@ day_end_utc_hour = 23
 # (file aggiornato il 14/12/2026 con dati fino al 30/11). STIMA prudente.
 publication_day = 15
 
+[rain_networks]
+# Pluviometri con dati orari o più fitti (F4 e F5, 2026-12-23): ARPA Lombardia
+# e Provincia di Bolzano (CC0), ARPA Puglia e ARPA Lazio (CC BY, F8),
+# Arpae Emilia-Romagna (CC BY 4.0, F5).
+# Accumuli di 6 e 24 ore solo se completi. Il giorno si chiude a
+# [regione_umbria].day_end_utc_hour anche qui.
+start_year = 2024
+# Un periodo concluso si riscarica finché non sono passati questi giorni.
+settle_days = 45
+
+[rain_networks.availability_days]
+# STIME prudenti di quando il dato era pubblico, in giorni dalla misura.
+arpa_lombardia = 1
+provincia_bolzano = 1
+arpae = 1
+# Il 23/12/2026 l'ultimo giorno completo pubblicato era il 7/9/2026.
+arpa_puglia = 120
+# Giorni dalla FINE DELL'ANNO: esce un file per anno.
+arpa_lazio = 60
+
 [ogimet]
 # METAR da OGIMET per vento, punto di rugiada e QNH (approvato il 2026-12-20)
 # dove Meteostat è incompleto; dal 2024 per il punto di rugiada (approvato il
 # 2026-12-21). Server a banda limitata: una richiesta al mese
 # di dati e pause lunghe. Citare OGIMET (https://www.ogimet.com) come fonte.
-locations = ["perugia"]
+# Gli altri aeroporti sono stati approvati il 2026-12-23 (F5).
+locations = ["perugia", "milano", "bolzano", "venezia", "bologna", "roma", "napoli", "bari", "palermo"]
 start_date = "2024-01-01"
 pause_seconds = 20
 availability_delay_hours = 1
 
 [verification]
 # Periodi (S7): 2024 avvio, 2025 validazione, 2026 test chiuso.
-# Metriche consentite solo prima di questa data (approvato il 2026-12-21).
-open_until = "2025-01-01"
-hourly_location = "perugia"
-rain_location = "perugia_pioggia"
+# Metriche consentite solo prima di questa data. Il 2025 è stato aperto con il
+# passo 5 (scelta B1, approvata da Michele il 2026-12-24); il 2026 resta CHIUSO.
+open_until = "2026-01-01"
 
 # Esclusioni approvate da Michele (2026-12-21): pioggia GFS oltre 120 h circa un
 # terzo del dovuto (blocchi di 3 ore divisi per 3 troppo spesso). Esclusa da
@@ -59,6 +79,123 @@ rain_location = "perugia_pioggia"
 model_id = "gfs"
 variable = "precipitation"
 after_lead_hours = 120
+
+# Località verificate. `hourly` = stazione per le variabili orarie, `rain` =
+# pluviometro per la pioggia (24 ore, e 6 ore se la rete le permette); quella assente non è verificata.
+[[verification.site]]
+id = "perugia"
+hourly = "perugia"
+rain = "perugia_pioggia"
+
+[[verification.site]]
+id = "corciano"
+rain = "corciano"
+
+[[verification.site]]
+id = "milano"
+hourly = "milano"
+rain = "milano_pioggia"
+
+[[verification.site]]
+id = "bolzano"
+hourly = "bolzano"
+rain = "bolzano_pioggia"
+
+[[verification.site]]
+id = "venezia"
+hourly = "venezia"
+
+[[verification.site]]
+id = "bologna"
+hourly = "bologna"
+rain = "bologna_pioggia"
+
+[[verification.site]]
+id = "roma"
+hourly = "roma"
+rain = "roma_pioggia"
+
+[[verification.site]]
+id = "napoli"
+hourly = "napoli"
+
+[[verification.site]]
+id = "bari"
+hourly = "bari"
+rain = "bari_pioggia"
+
+[[verification.site]]
+id = "palermo"
+hourly = "palermo"
+
+[backtest]
+# Correzione del bias e prova sul 2025 (passo 5, B1-B6, approvati il 2026-12-24).
+# Lo stato si aggiorna una volta al giorno a quest'ora UTC.
+emission_utc_hour = 8
+# Memorie confrontate; la scelta usa i mesi dispari, la conferma i mesi pari (B4).
+alphas = [0.02, 0.05, 0.1]
+# Sotto questi giorni di dati nessuna correzione.
+min_days = 30
+wind_factor_limits = [0.5, 2.0]
+# Regressione (B3): ultimi giorni + finestra attorno alla data nell'anno prima.
+regression_recent_days = 45
+regression_season_days = 45
+regression_min_days = 60
+regression_fallback_alpha = 0.05
+# Osservazioni disponibili più tardi di così non aggiornano le stime (revisioni).
+max_obs_delay_days = 7
+# Uno strato (modello, anticipo) conta solo con almeno questi giorni in ogni metà.
+min_stratum_days = 30
+# Molti ricampionamenti: con la correzione di Holm servono p molto piccoli.
+n_boot = 10000
+[weights]
+# Pesi dinamici (passo 6, P1-P8, approvati da Michele il 2026-12-24).
+memory_days = 90
+# Il valore 10 è stato aggiunto con C10: a Perugia aveva vinto il più basso.
+n0 = [10, 30, 60, 120]
+# P1 (cambia D5): giorni verificati a quell'anticipo prima di avere un peso.
+min_history_days = 180
+# P4: tetto = 1,5 volte la quota della famiglia col solo modello migliore.
+family_cap = 1.5
+max_daily_change = 0.05
+min_models = 3
+# Evita pesi infiniti se un errore recente è nullo (pioggia sì/no).
+min_error = 0.01
+rain_event_mm = 1.0
+direction_min_speed = 2.0
+reference_model = "ecmwf_ifs025"
+
+[weights.correction]
+# PROVVISORIA: metodi che hanno superato la prova pilota su Perugia. Da
+# confermare con la prova del passo 5 su tutte le località.
+temperature_2m = "ewma_0.05"
+dew_point_2m = "ewma_0.05"
+pressure_msl = "regression"
+wind_speed_10m = "regression"
+
+[intervals]
+# Intervalli, probabilità di pioggia e livelli (passo 7, C1-C11, approvati da
+# Michele il 2026-12-24).
+# C1: composita di partenza; "equal" = media semplice dei modelli corretti.
+center = "equal"
+level = 0.8
+coverage_limits = [0.75, 0.85]
+# C2: finestre confrontate, in giorni. C3: fasce di ore UTC.
+windows_days = [90, 365]
+hours_per_band = 6
+min_training_days = 60
+# I coefficienti si ristimano una volta alla settimana.
+refit_days = 7
+# C5 e C6: soglie sulle 24 ore; oltre `pooled_from_mm` stima comune alle località.
+rain_thresholds_mm = [0.1, 1.0, 5.0, 10.0]
+rain_window_days = 365
+pooled_from_mm = 5.0
+min_events = 20
+# Piccola penalità che evita coefficienti infiniti con pochi casi.
+logistic_ridge = 0.01
+# C9: condizioni di declassamento da mettere alla prova.
+min_present_share = 0.7
+divergence_quantile = 0.9
 
 [qc]
 # Regole di controllo qualità v1 (approvate da Michele il 2026-12-20).
@@ -77,6 +214,7 @@ pressure_msl = [940.0, 1060.0]
 pressure_qnh = [940.0, 1060.0]
 wind_speed_10m = [0.0, 60.0]
 wind_direction_10m = [0.0, 360.0]
+precipitation_6h = [0.0, 400.0]
 precipitation_24h = [0.0, 400.0]
 cloud_cover_oktas = [0.0, 8.0]
 

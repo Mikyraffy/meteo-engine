@@ -50,8 +50,10 @@ latitude = 43.10687
 longitude = 12.30697
 elevation_m = 308
 verified = false
-active = false
-notes = "Pluviometro 485200 della rete regionale. Totali circa doppi rispetto alle vicine: Michele ha deciso di lasciarlo così com'è (2026-12-20); da confrontare nel rapporto. Quota 308 m STIMATA dal modello del terreno. Attivazione al passo 4."
+active = true
+# Solo pioggia (decisione F6): nessuna temperatura o vento orari disponibili.
+variables = ["precipitation"]
+notes = "Pluviometro 485200 della rete regionale. Totali circa doppi rispetto alle vicine: Michele ha deciso di lasciarlo così com'è (2026-12-20); da confrontare nel rapporto. Quota 308 m STIMATA dal modello del terreno."
 
 [[location]]
 id = "milano"
@@ -59,8 +61,27 @@ name = "Milano"
 station_name = "Milano Linate"
 station_icao = "LIML"
 station_source = "meteostat"
+station_id = "16080"
+latitude = 45.4451
+longitude = 9.2767
+elevation_m = 107
 verified = false
-active = false
+active = true
+notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 103 m. Da confermare con WMO OSCAR."
+
+[[location]]
+id = "milano_pioggia"
+name = "Milano (pioggia, Lambrate)"
+station_name = "Milano Lambrate"
+station_source = "arpa_lombardia"
+station_id = "2006"
+latitude = 45.49677982
+longitude = 9.2575154
+elevation_m = 120
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Pluviometro ARPA Lombardia a 5,9 km da Linate. Juvara (5,3 km) è più vicino ma nel 2024 segna circa un quarto in meno di Lambrate e delle vicine. Coordinate e quota dall'anagrafica regionale. Marzo-maggio 2026 non ancora pubblicati."
 
 [[location]]
 id = "bolzano"
@@ -68,8 +89,27 @@ name = "Bolzano"
 station_name = "Bolzano"
 station_icao = "LIPB"
 station_source = "meteostat"
+station_id = "16020"
+latitude = 46.4592
+longitude = 11.3261
+elevation_m = 240
 verified = false
-active = false
+active = true
+notes = "Coordinate dell'aeroporto (OurAirports). Quota 240 m dell'aeroporto: Meteostat e NOAA/NWS indicano circa 1460 m, errata (terreno SRTM circa 232 m). Da confermare con WMO OSCAR."
+
+[[location]]
+id = "bolzano_pioggia"
+name = "Bolzano (pioggia, città)"
+station_name = "Bolzano"
+station_source = "provincia_bolzano"
+station_id = "83200MS"
+latitude = 46.4977
+longitude = 11.3128
+elevation_m = 245
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Pluviometro della Provincia a 4,4 km dall'aeroporto, l'unico della zona. Coordinate e quota dall'anagrafica provinciale. Dati grezzi non validati."
 
 [[location]]
 id = "venezia"
@@ -77,8 +117,13 @@ name = "Venezia"
 station_name = "Venezia Tessera"
 station_icao = "LIPZ"
 station_source = "meteostat"
+station_id = "16105"
+latitude = 45.5053
+longitude = 12.3519
+elevation_m = 2
 verified = false
-active = false
+active = true
+notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 0 m. Da confermare con WMO OSCAR."
 
 [[location]]
 id = "bologna"
@@ -86,8 +131,27 @@ name = "Bologna"
 station_name = "Bologna Borgo Panigale"
 station_icao = "LIPE"
 station_source = "meteostat"
+station_id = "16140"
+latitude = 44.5354
+longitude = 11.2887
+elevation_m = 36
 verified = false
-active = false
+active = true
+notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 34 m. Da confermare con WMO OSCAR."
+
+[[location]]
+id = "bologna_pioggia"
+name = "Bologna (pioggia, Bologna idrografico)"
+station_name = "Bologna idrografico"
+station_source = "arpae"
+station_id = "simnbo:1134611:4449972"
+latitude = 44.49972
+longitude = 11.34611
+elevation_m = 84
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Rete Arpae, a 6 km dall'aeroporto. Canocchia (0,7 km) è più vicina ma nel 2024 perde 26 giorni e segna circa un terzo in meno. Coordinate e quota dalla fonte."
 
 [[location]]
 id = "roma"
@@ -95,8 +159,27 @@ name = "Roma"
 station_name = "Roma Ciampino"
 station_icao = "LIRA"
 station_source = "meteostat"
+station_id = "16239"
+latitude = 41.7988
+longitude = 12.5953
+elevation_m = 129
 verified = false
-active = false
+active = true
+notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 117 m. Da confermare con WMO OSCAR."
+
+[[location]]
+id = "roma_pioggia"
+name = "Roma (pioggia, Tor Vergata)"
+station_name = "Tor Vergata"
+station_source = "arpa_lazio"
+station_id = "AL001"
+latitude = 41.84153
+longitude = 12.64792
+elevation_m = 104
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Rete micrometeorologica ARPA Lazio, a 6,5 km da Ciampino (scelta F8, 2026-12-23). Coordinate e quota dall'anagrafica regionale. Un file per anno, pubblicato dopo la fine dell'anno."
 
 [[location]]
 id = "napoli"
@@ -104,8 +187,13 @@ name = "Napoli"
 station_name = "Napoli Capodichino"
 station_icao = "LIRN"
 station_source = "meteostat"
+station_id = "16289"
+latitude = 40.886
+longitude = 14.2908
+elevation_m = 88
 verified = false
-active = false
+active = true
+notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 76 m. Da confermare con WMO OSCAR."
 
 [[location]]
 id = "bari"
@@ -113,8 +201,27 @@ name = "Bari"
 station_name = "Bari Palese"
 station_icao = "LIBD"
 station_source = "meteostat"
+station_id = "16270"
+latitude = 41.1389
+longitude = 16.7606
+elevation_m = 34
 verified = false
-active = false
+active = true
+notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 40 m. Da confermare con WMO OSCAR."
+
+[[location]]
+id = "bari_pioggia"
+name = "Bari (pioggia, Molfetta)"
+station_name = "Molfetta"
+station_source = "arpa_puglia"
+station_id = "21"
+latitude = 41.200459
+longitude = 16.604993
+elevation_m = 18
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Rete RRQA di ARPA Puglia, a 14,7 km dall'aeroporto (scelta F8, 2026-12-23): Corso Trieste è guasta e Carbonara ha buchi nel 2024. Coordinate dalla fonte. Quota 18 m STIMATA dal modello del terreno SRTM."
 
 [[location]]
 id = "palermo"
@@ -122,5 +229,10 @@ name = "Palermo"
 station_name = "Palermo Punta Raisi"
 station_icao = "LICJ"
 station_source = "meteostat"
+station_id = "16405"
+latitude = 38.176
+longitude = 13.091
+elevation_m = 21
 verified = false
-active = false
+active = true
+notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 11 m. Da confermare con WMO OSCAR."

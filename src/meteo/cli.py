@@ -1,8 +1,9 @@
 """Riga di comando: ``meteo <comando>``.
 
 Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
-``import-rain``, ``import-metar``, ``qc``, ``verify``, ``update``, ``report``.
-``verify`` e ``backtest`` arrivano ai passi successivi.
+``import-rain``, ``import-metar``, ``qc``, ``verify``, ``backtest``, ``weights``,
+``intervals``, ``update``,
+``report``.
 """
 
 from __future__ import annotations
@@ -12,14 +13,20 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .backtest import backtest
+from .backtest import render_markdown as render_backtest
 from .clock import Clock
+from .composite import render_markdown as render_weights
+from .composite import run as run_weights
 from .config import ConfigError, load_config
 from datetime import UTC, date, datetime
 
 from .ingest import (CallBudget, Downloader, FileFetcher, import_history, import_metar, import_observations,
-                     import_regional_rain, update_forecasts)
+                     import_rain_networks, import_regional_rain, update_forecasts)
+from .intervals import render_markdown as render_intervals
+from .intervals import run as run_intervals
 from .qc import run_qc
-from .verify import ClosedPeriodError, verify
+from .verify import ClosedPeriodError, site_ids, verify
 from .verify import render_markdown as render_verification
 from .report import render_markdown
 from .runs import RunRegistry
@@ -115,12 +122,15 @@ def _run_obs_import(args, func, **kwargs) -> int:
 
 
 def cmd_import_rain(args) -> int:
-    return _run_obs_import(args, import_regional_rain, start_year=args.start_year)
+    print("Rete Umbria")
+    umbria = _run_obs_import(args, import_regional_rain, start_year=args.start_year)
+    print("Reti con dati orari o più fitti")
+    return max(umbria, _run_obs_import(args, import_rain_networks, start_year=args.start_year))
 
 
 def cmd_import_metar(args) -> int:
     start = date.fromisoformat(args.start) if args.start else None
-    return _run_obs_import(args, import_metar, start=start)
+    return _run_obs_import(args, import_metar, start=start, location_ids=args.location or None)
 
 
 def cmd_qc(args) -> int:
@@ -148,14 +158,82 @@ def cmd_verify(args) -> int:
     end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
     try:
         with RunRegistry(store, config).run("maintenance", clock):
-            res = verify(config, store, clock, start, end)
+            results = [verify(config, store, clock, start, end, site_id=site)
+                       for site in (args.site or site_ids(config))]
     except ClosedPeriodError as exc:
         print(f"Rifiutato: {exc}", file=sys.stderr)
         return 4
     out_dir = config.root / "reports"
     out_dir.mkdir(exist_ok=True)
-    path = out_dir / f"verifica-perugia-{start:%Y%m%d}-{end:%Y%m%d}.md"
-    path.write_text(render_verification(res, datetime.now(UTC)), encoding="utf-8")
+    for res in results:
+        path = out_dir / f"verifica-{res.site_id}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+        path.write_text(render_verification(res, datetime.now(UTC)), encoding="utf-8")
+        print(f"Rapporto scritto: {path}")
+    return 0
+
+
+def cmd_backtest(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.at(datetime.now(UTC))
+    start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    try:
+        with RunRegistry(store, config).run("backtest", clock):
+            res = backtest(config, store, clock, start, end, args.site)
+    except ClosedPeriodError as exc:
+        print(f"Rifiutato: {exc}", file=sys.stderr)
+        return 4
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    name = args.site[0] if len(args.site) == 1 else f"{len(args.site)}-localita"
+    path = out_dir / f"bias-{name}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+    path.write_text(render_backtest(res, config, datetime.now(UTC)), encoding="utf-8")
+    print(f"Rapporto scritto: {path}")
+    return 0
+
+
+def cmd_weights(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.at(datetime.now(UTC))
+    start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    try:
+        with RunRegistry(store, config).run("backtest", clock):
+            res = run_weights(config, store, clock, start, end, args.site)
+    except ClosedPeriodError as exc:
+        print(f"Rifiutato: {exc}", file=sys.stderr)
+        return 4
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    name = args.site[0] if len(args.site) == 1 else f"{len(args.site)}-localita"
+    path = out_dir / f"pesi-{name}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+    path.write_text(render_weights(res, config, datetime.now(UTC)), encoding="utf-8")
+    print(f"Rapporto scritto: {path}")
+    if len(res.weights):
+        res.weights.to_parquet(path.with_suffix(".parquet"), index=False)
+        print(f"Pesi salvati: {path.with_suffix('.parquet')}")
+    return 0
+
+
+def cmd_intervals(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.at(datetime.now(UTC))
+    start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    try:
+        with RunRegistry(store, config).run("backtest", clock):
+            res = run_intervals(config, store, clock, start, end, args.site)
+    except ClosedPeriodError as exc:
+        print(f"Rifiutato: {exc}", file=sys.stderr)
+        return 4
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    name = args.site[0] if len(args.site) == 1 else f"{len(args.site)}-localita"
+    path = out_dir / f"intervalli-{name}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+    path.write_text(render_intervals(res, config, datetime.now(UTC)), encoding="utf-8")
     print(f"Rapporto scritto: {path}")
     return 0
 
@@ -203,12 +281,13 @@ def main(argv: list[str] | None = None) -> int:
     obs.add_argument("--location", action="append")
     obs.set_defaults(func=cmd_import_observations)
 
-    rain = sub.add_parser("import-rain", help="Importa la pioggia giornaliera della rete Umbria")
+    rain = sub.add_parser("import-rain", help="Importa la pioggia delle reti regionali")
     rain.add_argument("--start-year", type=int)
     rain.set_defaults(func=cmd_import_rain)
 
     met = sub.add_parser("import-metar", help="Importa i METAR da OGIMET (una richiesta al mese, con pause)")
     met.add_argument("--start", help="Data di inizio AAAA-MM-GG (predefinita: settings.toml)")
+    met.add_argument("--location", action="append", help="Id località (ripetibile); predefinite: settings.toml")
     met.set_defaults(func=cmd_import_metar)
 
     sub.add_parser("qc", help="Controllo qualità delle osservazioni (regole in settings.toml)").set_defaults(func=cmd_qc)
@@ -216,7 +295,26 @@ def main(argv: list[str] | None = None) -> int:
     ver = sub.add_parser("verify", help="Metriche dei modelli contro le osservazioni (solo periodi aperti)")
     ver.add_argument("--start", default="2024-01-01")
     ver.add_argument("--end", default="2025-01-01", help="Esclusa")
+    ver.add_argument("--site", action="append", help="Sito di verifica (ripetibile); predefiniti: tutti")
     ver.set_defaults(func=cmd_verify)
+
+    back = sub.add_parser("backtest", help="Prova della correzione del bias (passo 5, solo 2025)")
+    back.add_argument("--start", default="2025-01-01", help="Inizio delle metriche; prima solo avvio")
+    back.add_argument("--end", default="2026-01-01", help="Esclusa")
+    back.add_argument("--site", action="append", required=True, help="Sito con osservazioni orarie (ripetibile)")
+    back.set_defaults(func=cmd_backtest)
+
+    wei = sub.add_parser("weights", help="Prova dei pesi dinamici (passo 6, solo 2025)")
+    wei.add_argument("--start", default="2025-01-01", help="Inizio delle metriche; prima solo avvio")
+    wei.add_argument("--end", default="2026-01-01", help="Esclusa")
+    wei.add_argument("--site", action="append", required=True, help="Sito di verifica (ripetibile)")
+    wei.set_defaults(func=cmd_weights)
+
+    itv = sub.add_parser("intervals", help="Prova di intervalli e affidabilità (passo 7, solo 2025)")
+    itv.add_argument("--start", default="2025-01-01", help="Inizio delle metriche; prima solo avvio")
+    itv.add_argument("--end", default="2026-01-01", help="Esclusa")
+    itv.add_argument("--site", action="append", required=True, help="Sito di verifica (ripetibile)")
+    itv.set_defaults(func=cmd_intervals)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
 

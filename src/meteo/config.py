@@ -34,6 +34,8 @@ class Location:
     # Identificativo della stazione presso la fonte delle osservazioni.
     station_id: str | None = None
     notes: str | None = None
+    # Variabili da scaricare per questo punto; assenti = tutti i parametri attivi.
+    variables: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -58,9 +60,13 @@ class Config:
     open_meteo: dict = field(default_factory=dict)
     meteostat: dict = field(default_factory=dict)
     regione_umbria: dict = field(default_factory=dict)
+    rain_networks: dict = field(default_factory=dict)
     ogimet: dict = field(default_factory=dict)
     qc: dict = field(default_factory=dict)
     verification: dict = field(default_factory=dict)
+    backtest: dict = field(default_factory=dict)
+    weights: dict = field(default_factory=dict)
+    intervals: dict = field(default_factory=dict)
     hash: str = ""
 
     def model(self, model_id: str) -> Model:
@@ -74,6 +80,12 @@ class Config:
             if loc.id == location_id:
                 return loc
         raise ConfigError(f"Località sconosciuta: {location_id}")
+
+    def variables_for(self, location: Location) -> list[str]:
+        """Parametri da scaricare per la località, nell'ordine di ``parameters``."""
+        if location.variables is None:
+            return list(self.parameters)
+        return [v for v in self.parameters if v in location.variables]
 
     @property
     def active_locations(self) -> tuple[Location, ...]:
@@ -107,6 +119,9 @@ def _check_unique(items, what: str) -> None:
 
 def _build_location(raw: dict) -> Location:
     try:
+        raw = dict(raw)
+        if "variables" in raw:
+            raw["variables"] = tuple(raw["variables"])
         loc = Location(**raw)
     except TypeError as exc:
         raise ConfigError(f"Località non valida {raw.get('id')!r}: {exc}") from exc
@@ -140,17 +155,33 @@ def load_config(root: Path | str) -> Config:
     if not models:
         raise ConfigError("Nessun modello configurato")
 
+    parameters = tuple(settings["parameters"]["enabled"])
+    for loc in locations:
+        unknown = set(loc.variables or ()) - set(parameters)
+        if unknown or loc.variables == ():
+            raise ConfigError(f"Variabili non valide per {loc.id!r}: {sorted(unknown) or 'elenco vuoto'}")
+    verification = dict(settings.get("verification", {}))
+    location_ids = {loc.id for loc in locations}
+    for site in verification.get("site", []):
+        points = {site[k] for k in ("hourly", "rain") if k in site}
+        if not points or points - location_ids:
+            raise ConfigError(f"Sito di verifica non valido: {site}")
+
     return Config(
         root=root,
         data_dir=root / settings["storage"]["data_dir"],
-        parameters=tuple(settings["parameters"]["enabled"]),
+        parameters=parameters,
         locations=locations,
         models=models,
         open_meteo=dict(settings.get("open_meteo", {})),
         meteostat=dict(settings.get("meteostat", {})),
         regione_umbria=dict(settings.get("regione_umbria", {})),
+        rain_networks=dict(settings.get("rain_networks", {})),
         ogimet=dict(settings.get("ogimet", {})),
         qc=dict(settings.get("qc", {})),
-        verification=dict(settings.get("verification", {})),
+        verification=verification,
+        backtest=dict(settings.get("backtest", {})),
+        weights=dict(settings.get("weights", {})),
+        intervals=dict(settings.get("intervals", {})),
         hash=config_hash(config_dir),
     )
