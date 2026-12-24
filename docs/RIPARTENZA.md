@@ -51,7 +51,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 3. ✅ Osservazioni, controllo qualità, coppie e metriche per modello a Perugia sul 2024. Chiuso il 23 dicembre come ACCEPTABLE (F1).
 4. ⏳ Tutte le 10 località; stazione regionale per Corciano. In corso dal 23 dicembre.
 5. ⏳ Correzione del bias e primo backtesting sul 2025: codice pronto (`meteo backtest`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
-6. ⏳ Pesi dinamici e confronto con i pesi uguali: codice pronto (`meteo weights`), prova pilota su Perugia da eseguire sul PC.
+6. ⏳ Pesi dinamici e confronto con i pesi uguali: codice pronto (`meteo weights`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
 7. Calibrazione e incertezza.
 8. Test finale 2026 a metodo congelato.
 9. Esercizio quotidiano: scheduler, archivio proprio, backup.
@@ -105,6 +105,25 @@ Mesi di conferma (pari), anticipo 1-7, 11 modelli. Non basta per adottare un met
 - Sulla media semplice dei modelli il guadagno è netto per vento (circa 10-16% fino al giorno 5) e pressione (dal 21% al giorno 1 al 3% al giorno 5); per temperatura non è dimostrato, per rugiada e umidità è quasi nullo.
 - Peggiorano 29 strati su 281, di cui 16 di `ecmwf_ifs` (storico corto).
 - La carta CUSUM dà 212 segnalazioni: troppe, così non è utile. Causa probabile (da verificare): errori correlati da un giorno all'altro. Ogni modifica va proposta a Michele.
+
+## Prova pilota del passo 6: Perugia 2025 (24 dicembre 2026)
+
+Mesi di conferma, anticipo 1-7, modelli corretti. Non basta per adottare i pesi (P8).
+
+| Grandezza | Solo `ecmwf_ifs025` | Miglior modello recente | Media semplice | Pesi dinamici |
+| --- | --- | --- | --- | --- |
+| Temperatura (MAE, °C) | 1,664 | 1,644 | 1,495 | 1,487 |
+| Punto di rugiada (MAE, °C) | 1,684 | 1,628 | 1,459 | 1,443 |
+| Pressione (MAE, hPa) | 1,401 | 1,323 | 1,237 | 1,226 |
+| Umidità (MAE, %) | 8,349 | 8,328 | 7,492 | 7,407 |
+| Vento (MAE, m/s) | 1,191 | 1,159 | 1,137 | 1,138 |
+| Direzione (errore angolare, °) | 48,151 | 40,894 | 38,712 | 38,525 |
+| Pioggia >= 1 mm in 24 h (Brier) | 0,204 | 0,203 | 0,128 | 0,128 |
+
+- Il guadagno grande viene dal combinare i modelli; i pesi aggiungono circa l'1% o meno, nulla per vento e pioggia. Superano la prova 12 casi su 49 (grandezza x anticipo).
+- Per la pioggia il confronto con un modello singolo non è alla pari: il singolo dà solo sì o no.
+- n0 scelto = 30, il valore più basso provato (120 per la pioggia): valutare con Michele se provarne uno più basso.
+- Cambi bruschi: nessun avviso, soglia tarata 12. Da verificare con un cambio simulato se la soglia è troppo alta.
 
 ## Prossimo passo concreto
 
