@@ -148,9 +148,36 @@ max_obs_delay_days = 7
 min_stratum_days = 30
 # Molti ricampionamenti: con la correzione di Holm servono p molto piccoli.
 n_boot = 10000
-# Segnalazione dei cambi bruschi (B6): valori usuali della carta CUSUM.
+# Segnalazione dei cambi bruschi (B6, rivista con P7): ogni modello contro gli
+# altri, medie settimanali. La soglia è tarata sui dati prima del periodo di
+# prova per al massimo questi avvisi l'anno in ogni località.
 cusum_slack = 0.5
-cusum_threshold = 5.0
+cusum_alarms_per_year = 1
+cusum_min_threshold = 3.0
+
+[weights]
+# Pesi dinamici (passo 6, P1-P8, approvati da Michele il 2026-12-24).
+memory_days = 90
+n0 = [30, 60, 120]
+# P1 (cambia D5): giorni verificati a quell'anticipo prima di avere un peso.
+min_history_days = 180
+# P4: tetto = 1,5 volte la quota della famiglia col solo modello migliore.
+family_cap = 1.5
+max_daily_change = 0.05
+min_models = 3
+# Evita pesi infiniti se un errore recente è nullo (pioggia sì/no).
+min_error = 0.01
+rain_event_mm = 1.0
+direction_min_speed = 2.0
+reference_model = "ecmwf_ifs025"
+
+[weights.correction]
+# PROVVISORIA: metodi che hanno superato la prova pilota su Perugia. Da
+# confermare con la prova del passo 5 su tutte le località.
+temperature_2m = "ewma_0.05"
+dew_point_2m = "ewma_0.05"
+pressure_msl = "regression"
+wind_speed_10m = "regression"
 
 [qc]
 # Regole di controllo qualità v1 (approvate da Michele il 2026-12-20).

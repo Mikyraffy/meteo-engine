@@ -1,7 +1,7 @@
 """Riga di comando: ``meteo <comando>``.
 
 Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
-``import-rain``, ``import-metar``, ``qc``, ``verify``, ``backtest``, ``update``,
+``import-rain``, ``import-metar``, ``qc``, ``verify``, ``backtest``, ``weights``, ``update``,
 ``report``.
 """
 
@@ -15,6 +15,8 @@ from . import __version__
 from .backtest import backtest
 from .backtest import render_markdown as render_backtest
 from .clock import Clock
+from .composite import render_markdown as render_weights
+from .composite import run as run_weights
 from .config import ConfigError, load_config
 from datetime import UTC, date, datetime
 
@@ -188,6 +190,30 @@ def cmd_backtest(args) -> int:
     return 0
 
 
+def cmd_weights(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.at(datetime.now(UTC))
+    start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    try:
+        with RunRegistry(store, config).run("backtest", clock):
+            res = run_weights(config, store, clock, start, end, args.site)
+    except ClosedPeriodError as exc:
+        print(f"Rifiutato: {exc}", file=sys.stderr)
+        return 4
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    name = args.site[0] if len(args.site) == 1 else f"{len(args.site)}-localita"
+    path = out_dir / f"pesi-{name}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+    path.write_text(render_weights(res, config, datetime.now(UTC)), encoding="utf-8")
+    print(f"Rapporto scritto: {path}")
+    if len(res.weights):
+        res.weights.to_parquet(path.with_suffix(".parquet"), index=False)
+        print(f"Pesi salvati: {path.with_suffix('.parquet')}")
+    return 0
+
+
 def cmd_update(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
@@ -253,6 +279,12 @@ def main(argv: list[str] | None = None) -> int:
     back.add_argument("--end", default="2026-01-01", help="Esclusa")
     back.add_argument("--site", action="append", required=True, help="Sito con osservazioni orarie (ripetibile)")
     back.set_defaults(func=cmd_backtest)
+
+    wei = sub.add_parser("weights", help="Prova dei pesi dinamici (passo 6, solo 2025)")
+    wei.add_argument("--start", default="2025-01-01", help="Inizio delle metriche; prima solo avvio")
+    wei.add_argument("--end", default="2026-01-01", help="Esclusa")
+    wei.add_argument("--site", action="append", required=True, help="Sito di verifica (ripetibile)")
+    wei.set_defaults(func=cmd_weights)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
 
