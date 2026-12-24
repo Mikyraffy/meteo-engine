@@ -1,7 +1,8 @@
 """Riga di comando: ``meteo <comando>``.
 
 Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
-``import-rain``, ``import-metar``, ``qc``, ``verify``, ``backtest``, ``weights``, ``update``,
+``import-rain``, ``import-metar``, ``qc``, ``verify``, ``backtest``, ``weights``,
+``intervals``, ``update``,
 ``report``.
 """
 
@@ -22,6 +23,8 @@ from datetime import UTC, date, datetime
 
 from .ingest import (CallBudget, Downloader, FileFetcher, import_history, import_metar, import_observations,
                      import_rain_networks, import_regional_rain, update_forecasts)
+from .intervals import render_markdown as render_intervals
+from .intervals import run as run_intervals
 from .qc import run_qc
 from .verify import ClosedPeriodError, site_ids, verify
 from .verify import render_markdown as render_verification
@@ -214,6 +217,27 @@ def cmd_weights(args) -> int:
     return 0
 
 
+def cmd_intervals(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.at(datetime.now(UTC))
+    start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    try:
+        with RunRegistry(store, config).run("backtest", clock):
+            res = run_intervals(config, store, clock, start, end, args.site)
+    except ClosedPeriodError as exc:
+        print(f"Rifiutato: {exc}", file=sys.stderr)
+        return 4
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    name = args.site[0] if len(args.site) == 1 else f"{len(args.site)}-localita"
+    path = out_dir / f"intervalli-{name}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+    path.write_text(render_intervals(res, config, datetime.now(UTC)), encoding="utf-8")
+    print(f"Rapporto scritto: {path}")
+    return 0
+
+
 def cmd_update(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
@@ -285,6 +309,12 @@ def main(argv: list[str] | None = None) -> int:
     wei.add_argument("--end", default="2026-01-01", help="Esclusa")
     wei.add_argument("--site", action="append", required=True, help="Sito di verifica (ripetibile)")
     wei.set_defaults(func=cmd_weights)
+
+    itv = sub.add_parser("intervals", help="Prova di intervalli e affidabilità (passo 7, solo 2025)")
+    itv.add_argument("--start", default="2025-01-01", help="Inizio delle metriche; prima solo avvio")
+    itv.add_argument("--end", default="2026-01-01", help="Esclusa")
+    itv.add_argument("--site", action="append", required=True, help="Sito di verifica (ripetibile)")
+    itv.set_defaults(func=cmd_intervals)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
 

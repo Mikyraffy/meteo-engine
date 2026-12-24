@@ -49,7 +49,6 @@ class BacktestResult:
     confirm: pd.DataFrame  # MAE, bias e RMSE per modello e anticipo, mesi pari
     seasons: pd.DataFrame
     mean_model: pd.DataFrame
-    alarms: pd.DataFrame
     coverage: dict = field(default_factory=dict)
 
 
@@ -251,60 +250,6 @@ def mean_of_models(final: pd.DataFrame, site: str) -> pd.DataFrame:
     return losses(mean.assign(model_id="media"), ["raw", "final"], site)
 
 
-def _relative_weekly_errors(values: pd.DataFrame) -> pd.DataFrame:
-    """Errore medio settimanale di ogni modello meno quello degli altri, in deviazioni standard passate.
-
-    Il confronto con gli altri modelli toglie gli errori comuni (tempo difficile,
-    osservazioni sbagliate); la settimana riduce la correlazione tra i giorni.
-    """
-    one = values[(values["lead_day"] == 1) & values["variable"].isin(CORRECTED_VARIABLES)]
-    one = one.assign(error=one["value"] - one["observed"])
-    out = []
-    for variable, g in one.groupby("variable"):
-        wide = g.pivot(index="valid_time", columns="model_id", values="error")
-        total, n = wide.sum(axis=1), wide.notna().sum(axis=1)
-        others = wide.rsub(total, axis=0).div((n - 1).where(n > 1), axis=0)
-        weekly = (wide - others).groupby(wide.index.floor("7D")).mean()
-        z = weekly / weekly.expanding(8).std().shift(1)
-        out.append(z.stack().rename("z").reset_index().set_axis(["day", "model_id", "z"], axis=1)
-                   .assign(variable=variable))
-    return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["day", "model_id", "z", "variable"])
-
-
-def _cusum(z: pd.DataFrame, slack: float, limit: float) -> list[dict]:
-    rows = []
-    for (variable, model), g in z.sort_values("day").groupby(["variable", "model_id"]):
-        up = down = 0.0
-        for day, value in zip(g["day"], g["z"]):
-            up, down = max(0.0, up + value - slack), max(0.0, down - value - slack)
-            if max(up, down) > limit:
-                rows.append({"model_id": model, "variable": variable, "day": day, "direction":
-                             "più alta degli altri" if up > down else "più bassa degli altri"})
-                up = down = 0.0
-    return rows
-
-
-def abrupt_changes(values: pd.DataFrame, cfg: dict, site: str, start: pd.Timestamp) -> tuple[pd.DataFrame, float]:
-    """Cambi bruschi di un modello rispetto agli altri (B6 e P7): segnala, non modifica nulla.
-
-    La soglia è la più bassa che, sui dati prima di ``start``, dà al massimo
-    ``cusum_alarms_per_year`` avvisi l'anno nella località (tutti i modelli insieme).
-    """
-    slack = float(cfg["cusum_slack"])
-    z = _relative_weekly_errors(values).dropna()
-    past = z[z["day"] < start]
-    if past.empty:
-        return pd.DataFrame(), float("nan")
-    years = max(((past["day"].max() - past["day"].min()).days + 7) / 365.25, 1e-9)
-    allowed = float(cfg["cusum_alarms_per_year"]) * max(years, 1.0)
-    limit = float(cfg["cusum_min_threshold"])
-    while len(_cusum(past, slack, limit)) > allowed:
-        limit += 0.5
-    # La somma riparte dall'inizio, ma si riportano solo gli avvisi del periodo.
-    rows = [{"site": site, **r} for r in _cusum(z, slack, limit) if r["day"] >= start]
-    return pd.DataFrame(rows), limit
-
-
 def backtest(config: Config, store: Store, clock: Clock, start: datetime, end: datetime,
              site_ids: list[str]) -> BacktestResult:
     """Esegue la prova sulle località indicate; il periodo prima di ``start`` serve solo da avvio."""
@@ -339,11 +284,11 @@ def backtest(config: Config, store: Store, clock: Clock, start: datetime, end: d
             tables.append(losses(inside, methods(cfg), site))
     empty = pd.DataFrame()
     if not tables:
-        return BacktestResult(site_ids, period, empty, {}, {}, empty, empty, empty, empty, coverage)
+        return BacktestResult(site_ids, period, empty, {}, {}, empty, empty, empty, coverage)
     table = eligible(pd.concat(tables, ignore_index=True), int(cfg["min_stratum_days"]))
     decisions, chosen, alphas = decide(table, cfg)
 
-    finals, means, alarms = [], [], []
+    finals, means = [], []
     for site in site_ids:
         if not coverage[site]["coppie"]:
             continue
@@ -351,9 +296,6 @@ def backtest(config: Config, store: Store, clock: Clock, start: datetime, end: d
         inside = final[final["valid_time"] >= period.start]
         finals.append(losses(inside, ["raw", "final"], site))
         means.append(mean_of_models(inside, site))
-        found, limit = abrupt_changes(final.rename(columns={"final": "value"}), cfg, site, period.start)
-        alarms.append(found)
-        coverage[site]["soglia CUSUM"] = limit
     final_table = eligible(pd.concat(finals, ignore_index=True), int(cfg["min_stratum_days"]))
     decisions = pd.concat([decisions, humidity_guard(final_table, cfg)], ignore_index=True)
     even = final_table[_in_half(final_table, True)]
@@ -368,7 +310,7 @@ def backtest(config: Config, store: Store, clock: Clock, start: datetime, end: d
                               **compare(g, "final", "raw", int(cfg["n_boot"]))})
     return BacktestResult(site_ids, period, decisions, chosen, alphas,
                           _summary(even, ["variable", *STRATUM]), _summary(seasons, ["variable", "season"]),
-                          pd.DataFrame(mean_rows), pd.concat(alarms, ignore_index=True), coverage)
+                          pd.DataFrame(mean_rows), coverage)
 
 
 def _pct(new: float, old: float) -> str:
@@ -421,14 +363,6 @@ def render_markdown(res: BacktestResult, config: Config, generated: datetime) ->
             lines.append(f"| {NAMES[r.variable][0]} | " + " | ".join(str(r[c]) for c in extra)
                          + f" | {r.n} | {r.bias_raw:+.2f} | {r.bias_final:+.2f} | {r.mae_raw:.2f} | {r.mae_final:.2f} | "
                          f"{_pct(r.mae_final, r.mae_raw)} | {r.rmse_raw:.2f} | {r.rmse_final:.2f} |")
-    lines += ["", "## Possibili cambi bruschi (P7, solo segnalazione)", "",
-              "Errore settimanale di ogni modello rispetto agli altri, a un giorno di anticipo.", ""]
-    if res.alarms.empty:
-        lines.append("Nessuno.")
-    else:
-        lines += ["| Località | Modello | Grandezza | Giorno | Segno |", "| --- | --- | --- | --- | --- |"]
-        for _, r in res.alarms.iterrows():
-            lines.append(f"| {r.site} | {r.model_id} | {NAMES[r.variable][0]} | {r.day:%Y-%m-%d} | {r.direction} |")
     lines += ["", "## Note", "", f"- Copertura: {res.coverage}.",
               "- L'ora di emissione delle previsioni storiche è stimata.",
               "- Le osservazioni arrivate dopo il limite di ritardo servono alla verifica ma non alle stime.",

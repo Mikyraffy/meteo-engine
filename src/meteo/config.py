@@ -66,6 +66,7 @@ class Config:
     verification: dict = field(default_factory=dict)
     backtest: dict = field(default_factory=dict)
     weights: dict = field(default_factory=dict)
+    intervals: dict = field(default_factory=dict)
     hash: str = ""
 
     def model(self, model_id: str) -> Model:
@@ -181,5 +182,6 @@ def load_config(root: Path | str) -> Config:
         verification=verification,
         backtest=dict(settings.get("backtest", {})),
         weights=dict(settings.get("weights", {})),
+        intervals=dict(settings.get("intervals", {})),
         hash=config_hash(config_dir),
     )

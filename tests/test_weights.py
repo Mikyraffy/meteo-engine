@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from meteo.backtest import abrupt_changes
 from meteo.clock import Clock
 from meteo.composite import RAIN, _composites, render_markdown, run
 from meteo.verify import ClosedPeriodError
@@ -103,22 +102,6 @@ def test_nessun_dato_futuro(config):
     cols = [c for c in a if c.startswith("pesi_")] + ["best", "equal"]
     pd.testing.assert_frame_equal(a.loc[past, cols], b.loc[past, cols])
     assert not np.allclose(a.loc[~past, cols], b.loc[~past, cols])
-
-
-def test_cambio_brusco_segnalato_solo_per_il_modello_giusto(config):
-    p = hourly_part(700, sigmas=(1.0, 1.0, 1.0))
-    # Un errore comune a tutti (osservazione sbagliata) non è un cambio di un modello.
-    common = p["valid_time"].between("2025-02-01", "2025-02-20")
-    p.loc[common, "observed"] = 6.0
-    start = pd.Timestamp(START)
-    quiet, limit = abrupt_changes(p, config.backtest, "perugia", start)
-    assert len(quiet) <= 2 and limit >= config.backtest["cusum_min_threshold"]
-    p.loc[(p["model_id"] == "gfs") & (p["valid_time"] >= "2025-06-01"), "value"] += 3.0
-    found, _ = abrupt_changes(p, config.backtest, "perugia", start)
-    first = found[(found["model_id"] == "gfs") & (found["day"] >= "2025-05-25")]["day"].min()
-    assert first <= pd.Timestamp("2025-06-15", tz="UTC")
-    assert set(found.loc[(found["model_id"] == "gfs") & (found["day"] >= "2025-06-01"), "direction"]) == {
-        "più alta degli altri"}
 
 
 def _fill(store, sigmas):

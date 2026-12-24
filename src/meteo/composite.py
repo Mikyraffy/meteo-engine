@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from . import __version__
-from .backtest import (NAMES, SIGNIFICANCE, _in_half, _pct, abrupt_changes, balanced_mae, cap_dew_point, compare,
+from .backtest import (NAMES, SIGNIFICANCE, _in_half, _pct, balanced_mae, cap_dew_point, compare,
                        eligible, holm, losses, site_pairs)
 from .bias import CORRECTED_VARIABLES, correct, last_update
 from .clock import Clock
@@ -46,8 +46,6 @@ class WeightsResult:
     others: pd.DataFrame
     by_site: pd.DataFrame
     weights: pd.DataFrame
-    alarms: pd.DataFrame
-    alarm_limits: dict[str, float]
     coverage: dict = field(default_factory=dict)
 
 
@@ -102,12 +100,14 @@ def rain_input(config: Config, store: Store, clock: Clock, location_id: str, end
     threshold = float(config.weights["rain_event_mm"])
     value = (pairs["forecast"] >= threshold).astype(float)
     observed = (pairs["observed"] >= threshold).astype(float)
-    return pairs.assign(variable=RAIN, value=value, observed=observed, loss=(value - observed) ** 2)[BASE]
+    return pairs.assign(variable=RAIN, value=value, observed=observed, loss=(value - observed) ** 2,
+                        amount=pairs["forecast"], amount_observed=pairs["observed"])[
+                            [*BASE, "amount", "amount_observed"]]
 
 
 # --------------------------------------------------------------- composita
 def _composites(parts: dict[str, pd.DataFrame], variable: str, lead: int, config: Config,
-                directions: dict[str, pd.DataFrame]) -> tuple[dict[str, pd.DataFrame], list[pd.DataFrame]]:
+                directions: dict[str, pd.DataFrame], with_weights: bool = True) -> tuple[dict[str, pd.DataFrame], list[pd.DataFrame]]:
     """Composite di tutte le località per una grandezza e un anticipo, e i pesi usati."""
     cfg = config.weights
     emission = int(config.backtest["emission_utc_hour"])
@@ -127,14 +127,15 @@ def _composites(parts: dict[str, pd.DataFrame], variable: str, lead: int, config
                                      p["model_id"].map(column).to_numpy(), p["loss"].to_numpy(),
                                      to_ns(p["obs_available"]), n_days, len(models)))
     state = error_state(state_input, origin_ns, cfg, emission)
-    options = candidates(cfg, len(sites))
+    options = candidates(cfg, len(sites)) if with_weights else {}
     history = {name: weight_history(state, families, cfg, level, n0) for name, (level, n0) in options.items()}
 
     out, tables = {}, []
     updates = pd.DatetimeIndex(origin + pd.to_timedelta(np.arange(n_days), unit="D") + pd.Timedelta(hours=emission))
     for s, (site, p) in enumerate(parts.items()):
         wide = p.pivot(index="valid_time", columns="model_id", values="value").reindex(columns=models)
-        info = p.groupby("valid_time").agg(observed=("observed", "first"), available=("forecast_available", "min"))
+        info = p.groupby("valid_time").agg(observed=("observed", "first"), available=("forecast_available", "min"),
+                                          obs_available=("obs_available", "max"))
         info = info.reindex(wide.index)
         # Un solo istante di emissione per ora prevista: il più prudente tra i modelli.
         row = ((to_ns(last_update(info["available"], emission)) - origin_ns) // _DAY_NS).astype(int)
@@ -153,6 +154,11 @@ def _composites(parts: dict[str, pd.DataFrame], variable: str, lead: int, config
         frame = pd.DataFrame({"variable": variable, "model_id": "composita", "lead_day": lead,
                               "valid_time": wide.index[keep], "observed": info["observed"].to_numpy()[keep]})
         out[site] = frame.assign(**{name: combine(values, w) for name, w in weight.items()})
+        # Servono al passo 7: dispersione tra i modelli usati, quota presente, istanti.
+        used = np.where(ready, values, np.nan)
+        expected = np.maximum(state.eligible[row, s].sum(-1), 1)
+        out[site] = out[site].assign(variance=np.nanvar(used, axis=1, ddof=1), present=ready.sum(-1) / expected,
+                                     update=updates[row], obs_available=info["obs_available"].to_numpy()[keep])
         if variable == "wind_speed_10m" and site in directions:
             d = directions[site]
             d = d[d["lead_day"] == lead]
@@ -232,16 +238,12 @@ def run(config: Config, store: Store, clock: Clock, start: datetime, end: dateti
     rain: dict[str, pd.DataFrame] = {}
     directions: dict[str, pd.DataFrame] = {}
     coverage: dict[str, dict] = {}
-    alarms, limits = [], {}
     for site in site_ids:
         spec = known[site]
         coverage[site] = {}
         if "hourly" in spec:
             h, d = hourly_input(config, store, clock, spec["hourly"], period.end)
             if len(h):
-                a, limit = abrupt_changes(h, config.backtest, site, period.start)
-                alarms.append(a)
-                limits[site] = limit
                 hourly[site], directions[site] = h, d
             coverage[site]["ore previste"] = len(h)
         if "rain" in spec:
@@ -267,9 +269,7 @@ def run(config: Config, store: Store, clock: Clock, start: datetime, end: dateti
                     frames.setdefault(key.split("|")[0], []).append(frame)
                     names += [c for c in frame.columns if c.startswith("pesi_") and c not in names]
     empty = pd.DataFrame()
-    alarm_table = pd.concat(alarms, ignore_index=True) if alarms else empty
-    result = WeightsResult(site_ids, period, dict(cfg["correction"]), {}, empty, empty, empty, empty, alarm_table,
-                           limits, coverage)
+    result = WeightsResult(site_ids, period, dict(cfg["correction"]), {}, empty, empty, empty, empty, coverage)
     if not any(len(f) for fs in frames.values() for f in fs):
         return result
 
@@ -392,15 +392,6 @@ def render_markdown(res: WeightsResult, config: Config, generated: datetime) -> 
         cells = [f"{100 * s.loc[m, 'mean']:.0f}% ({100 * s.loc[m, 'min']:.0f}-{100 * s.loc[m, 'max']:.0f})"
                  if m in s.index else "-" for m in models]
         lines.append(f"| {LABELS[v][0]} | {lead} | " + " | ".join(cells) + " |")
-    lines += ["", "## Possibili cambi bruschi (P7, solo segnalazione)", "",
-              "Errore settimanale di ogni modello rispetto agli altri, a un giorno di anticipo. Soglia tarata sul 2024",
-              f"per al massimo un avviso l'anno per località: {res.alarm_limits}.", ""]
-    if res.alarms.empty:
-        lines.append("Nessuno.")
-    else:
-        lines += ["| Località | Modello | Grandezza | Settimana | Segno |", "| --- | --- | --- | --- | --- |"]
-        for _, r in res.alarms.iterrows():
-            lines.append(f"| {r.site} | {r.model_id} | {NAMES[r.variable][0]} | {r.day:%Y-%m-%d} | {r.direction} |")
     lines += ["", "## Note", "", f"- Dati: {res.coverage}.",
               "- Il pluviometro di Corciano segna circa il doppio dei vicini: leggere a parte la sua riga.",
               "- Un modello ha un peso solo dopo 180 giorni verificati a quell'anticipo (P1).",

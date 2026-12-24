@@ -148,17 +148,11 @@ max_obs_delay_days = 7
 min_stratum_days = 30
 # Molti ricampionamenti: con la correzione di Holm servono p molto piccoli.
 n_boot = 10000
-# Segnalazione dei cambi bruschi (B6, rivista con P7): ogni modello contro gli
-# altri, medie settimanali. La soglia è tarata sui dati prima del periodo di
-# prova per al massimo questi avvisi l'anno in ogni località.
-cusum_slack = 0.5
-cusum_alarms_per_year = 1
-cusum_min_threshold = 3.0
-
 [weights]
 # Pesi dinamici (passo 6, P1-P8, approvati da Michele il 2026-12-24).
 memory_days = 90
-n0 = [30, 60, 120]
+# Il valore 10 è stato aggiunto con C10: a Perugia aveva vinto il più basso.
+n0 = [10, 30, 60, 120]
 # P1 (cambia D5): giorni verificati a quell'anticipo prima di avere un peso.
 min_history_days = 180
 # P4: tetto = 1,5 volte la quota della famiglia col solo modello migliore.
@@ -178,6 +172,30 @@ temperature_2m = "ewma_0.05"
 dew_point_2m = "ewma_0.05"
 pressure_msl = "regression"
 wind_speed_10m = "regression"
+
+[intervals]
+# Intervalli, probabilità di pioggia e livelli (passo 7, C1-C11, approvati da
+# Michele il 2026-12-24).
+# C1: composita di partenza; "equal" = media semplice dei modelli corretti.
+center = "equal"
+level = 0.8
+coverage_limits = [0.75, 0.85]
+# C2: finestre confrontate, in giorni. C3: fasce di ore UTC.
+windows_days = [90, 365]
+hours_per_band = 6
+min_training_days = 60
+# I coefficienti si ristimano una volta alla settimana.
+refit_days = 7
+# C5 e C6: soglie sulle 24 ore; oltre `pooled_from_mm` stima comune alle località.
+rain_thresholds_mm = [0.1, 1.0, 5.0, 10.0]
+rain_window_days = 365
+pooled_from_mm = 5.0
+min_events = 20
+# Piccola penalità che evita coefficienti infiniti con pochi casi.
+logistic_ridge = 0.01
+# C9: condizioni di declassamento da mettere alla prova.
+min_present_share = 0.7
+divergence_quantile = 0.9
 
 [qc]
 # Regole di controllo qualità v1 (approvate da Michele il 2026-12-20).

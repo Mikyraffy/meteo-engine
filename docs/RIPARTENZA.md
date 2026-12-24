@@ -42,6 +42,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 - **F1-F7** (23 dic, [documento](https://claude.ai/artifact/8QSpGtBFTUL763qZ9M9snZ)): **F1** passo 3 chiuso come ACCEPTABLE. **F2** pressione osservata al livello del mare ricavata da QNH, quota e temperatura (+0,5 hPa ai QNH da METAR, troncati). **F3** umidità relativa da temperatura e rugiada, stessa formula su previsioni e osservazioni. **F4** pioggia a 6 ore solo dove i dati sono sotto l'ora. **F5** METAR OGIMET per gli 8 aeroporti, pioggia regionale a ondate: prima Milano, Bolzano, Roma, Bari; poi Bologna, Palermo, Venezia, Napoli dopo verifica di accesso e licenza. **F6** Corciano solo pioggia. **F7** origini Meteostat `ghcnh` e `dwd_poi` ammesse solo se concordano con i METAR; la pioggia `dwd_poi` MAI (segna sempre 0,0).
 - **B1-B6** (24 dic, [piano del passo 5](https://claude.ai/artifact/Kez3s5PUdAUjnXw3drGXab)): **B1** 2025 aperto (`open_until = 2026-01-01`), 2026 chiuso. **B2** prova pilota su Perugia, poi tutte le località; niente si adotta sulla sola Perugia. **B3** regressione su ultimi 45 giorni più ±45 giorni dell'anno prima. **B4** memoria scelta nei mesi dispari, conferma nei mesi pari. **B5** un metodo per parametro, uguale per tutti i modelli. **B6** cambi bruschi solo segnalati (CUSUM). Dettagli dell'implementazione: anticipi 1-7 (il giorno 0 dello storico spesso non era ancora pubblicato all'ora prevista); ogni previsione usa l'ultimo stato delle 08 UTC non successivo alla sua pubblicazione; 10.000 ricampionamenti.
 - **P1-P8** (24 dic, [piano del passo 6](https://claude.ai/artifact/X9wW32QmJWTX7uLMLkiTSz)): **P1** un modello ha un peso dopo 180 giorni verificati a quell'anticipo (cambia i 2 anni di D5). **P2** prudenza calcolata sui giorni utili della memoria di 90 giorni. **P3** livelli: grandezza e anticipo, poi località; stagione rimandata. **P4** tetto di famiglia = 1,5 volte la quota col solo modello migliore. **P5** riferimento: media semplice degli stessi modelli corretti. **P6** pioggia: solo evento >= 1 mm in 24 ore; quantità al passo 7. **P7** cambi bruschi: ogni modello contro gli altri, medie settimanali, soglia tarata sul 2024 (sostituisce la prima versione CUSUM). **P8** prova pilota su Perugia, poi tutte le località. La correzione usata (`[weights.correction]`) è provvisoria fino alla prova del passo 5 su tutte le località.
+- **C1-C11** (24 dic, [piano del passo 7](https://claude.ai/artifact/Rxqa3gsNFn6QSbJKk4v4c8)): **C1** si parte dalla media semplice dei modelli corretti finché i pesi non superano la prova su tutte le località. **C2** finestre 90 e 365 giorni, scelta nei mesi dispari. **C3** quattro fasce di 6 ore. **C4** SciPy aggiunto. **C5** pioggia sulle 24 ore (0,1/1/5/10 mm), poi le 6 ore. **C6** 5 e 10 mm: stima comune a tutte le località, almeno 20 eventi. **C7** quantità di pioggia dopo. **C8** confini dei livelli dai mesi dispari 2025, controllati sui pari, poi fissi per il 2026. **C9** solo i declassamenti che corrispondono a errori più grandi. **C10** n0 = 10 aggiunto ai pesi. **C11** avvisi di cambio brusco tolti (sostituisce B6 e P7). Dettagli: coefficienti ristimati ogni settimana; riferimenti CRPS = ampiezza fissa e disaccordo grezzo.
 - **A1** gira sul PC Windows di Michele. **A2** questo repository privato. **A3** Python 3.12 + uv. **A4** Utilità di pianificazione di Windows. **A5** richieste HTTP dirette (requests). **A6** backup su disco esterno. **A7** primi passi solo su Perugia.
 
 ## Ordine di sviluppo (Fase 4)
@@ -52,7 +53,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 4. ⏳ Tutte le 10 località; stazione regionale per Corciano. In corso dal 23 dicembre.
 5. ⏳ Correzione del bias e primo backtesting sul 2025: codice pronto (`meteo backtest`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
 6. ⏳ Pesi dinamici e confronto con i pesi uguali: codice pronto (`meteo weights`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
-7. Calibrazione e incertezza.
+7. ⏳ Calibrazione e incertezza: codice pronto (`meteo intervals`), prova pilota su Perugia da eseguire sul PC.
 8. Test finale 2026 a metodo congelato.
 9. Esercizio quotidiano: scheduler, archivio proprio, backup.
 10. API, poi dashboard.
@@ -122,8 +123,8 @@ Mesi di conferma, anticipo 1-7, modelli corretti. Non basta per adottare i pesi 
 
 - Il guadagno grande viene dal combinare i modelli; i pesi aggiungono circa l'1% o meno, nulla per vento e pioggia. Superano la prova 12 casi su 49 (grandezza x anticipo).
 - Per la pioggia il confronto con un modello singolo non è alla pari: il singolo dà solo sì o no.
-- n0 scelto = 30, il valore più basso provato (120 per la pioggia): valutare con Michele se provarne uno più basso.
-- Cambi bruschi: nessun avviso, soglia tarata 12. Da verificare con un cambio simulato se la soglia è troppo alta.
+- n0 scelto = 30, il valore più basso provato (120 per la pioggia): aggiunto 10 con C10, da provare.
+- Cambi bruschi: nessun avviso, ma in una simulazione la segnalazione trovava quasi solo cambi di circa 4 °C: tolta con C11.
 
 ## Prossimo passo concreto
 
@@ -131,7 +132,7 @@ Mesi di conferma, anticipo 1-7, modelli corretti. Non basta per adottare i pesi 
 2. Dopo `import-history`: rieseguire `import-observations` (rilegge i file con le origini F7) e `qc`.
 3. Pioggia di Milano, Bolzano, Bologna, Roma e Bari: codice pronto (`import-rain`, accumuli 6 e 24 ore), da eseguire sul PC con `import-history` per i cinque nuovi punti.
 4. `verify` sul 2024 per tutti i siti e rapporto del passo 4.
-5. Ripetere `meteo backtest` su Perugia dopo la rilettura Meteostat, poi su tutti i siti con osservazioni orarie (`--site` ripetuto), e proporre l'adozione. Poi lo stesso con `meteo weights` (include Corciano per la pioggia).
+5. Ripetere `meteo backtest` su Perugia dopo la rilettura Meteostat, poi su tutti i siti con osservazioni orarie (`--site` ripetuto), e proporre l'adozione. Poi lo stesso con `meteo weights` (include Corciano per la pioggia) e con `meteo intervals`.
 
 ## Come si lavora (pratica)
 
