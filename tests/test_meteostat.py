@@ -48,6 +48,15 @@ def test_solo_osservato_e_niente_futuro():
     assert "precipitation" not in set(df["variable"])
 
 
+@pytest.mark.parametrize("origin", ["ghcnh", "dwd_poi"])
+def test_nuove_origini_solo_per_le_variabili_approvate(origin):
+    row = "2026,12,19,10," + ",".join(f"{v},{origin}" for v in ("7.0", "80", "0.0", "270", "18.0", "1015.3"))
+    df, stats = ms.parse(csv_gz([f"{row},,,4,{origin},3,{origin}"]), req(), NOW, NOW, "d1", 24)
+    assert set(df["variable"]) == {"temperature_2m", "relative_humidity_2m", "wind_speed_10m", "pressure_qnh"}
+    assert set(df["origin"]) == {origin}
+    assert stats.discarded_other_source == {"precipitation": 1, "wind_direction_10m": 1, "cloud_cover_oktas": 1}
+
+
 def test_unita_e_calma():
     df, stats = ms.parse(sample(), req(), NOW, NOW, "d1", 24)
     wind = df[df["variable"] == "wind_speed_10m"].sort_values("valid_time")

@@ -75,7 +75,8 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 ## Osservazioni Meteostat nelle altre città (misurate il 23 dicembre 2026)
 
 - Con `isd_lite` e `metar` la temperatura 2024 è completa al 95-100% (Bolzano 82%); nel 2026 è quasi vuota in 6 aeroporti su 8, dove i dati arrivano da `ghcnh` o `dwd_poi`.
-- La pressione è QNH per `metar` (troncata all'hPa), `isd_lite` e `ghcnh` (con decimali): lo mostra il confronto tra ore vicine a Bolzano, Roma e Napoli. `dwd_poi` non è ancora verificata.
+- La pressione è QNH per `metar` (troncata all'hPa), `isd_lite` e `ghcnh` (con decimali): lo mostra il confronto tra ore vicine a Bolzano, Roma e Napoli. anche `dwd_poi` è QNH (0,45 hPa sopra il METAR, che è troncato).
+- **F7, esito (24 dic, approvato da Michele)**: `ghcnh` e `dwd_poi` ammesse per temperatura, umidità, velocità del vento e pressione (accordo con i METAR in almeno il 98,6% delle ore); escluse per direzione del vento, pioggia e nuvolosità.
 
 ## Pluviometri della seconda ondata (controllati il 23 dicembre 2026)
 
@@ -90,7 +91,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 ## Prossimo passo concreto
 
 1. Sul PC, un import alla volta: `import-observations`, `import-metar`, `qc`, poi `import-history` (circa 5 giorni di limiti Open-Meteo per gli 8 aeroporti e Corciano).
-2. Confrontare `ghcnh` e `dwd_poi` con i METAR OGIMET (F7) e presentare l'esito.
+2. Dopo `import-history`: rieseguire `import-observations` (rilegge i file con le origini F7) e `qc`.
 3. Pioggia di Milano, Bolzano, Bologna, Roma e Bari: codice pronto (`import-rain`, accumuli 6 e 24 ore), da eseguire sul PC con `import-history` per i cinque nuovi punti.
 4. `verify` sul 2024 per tutti i siti e rapporto del passo 4.
 
