@@ -66,8 +66,8 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 
 - Pioggia 6 h sospesa in Umbria (solo dati giornalieri).
 - Coordinate e quote degli 8 aeroporti da confermare con WMO OSCAR (`verified = false`). La quota di Bolzano in Meteostat (1459 m) è errata: si usa 240 m.
-- Fonti di pioggia da confermare (accesso e licenza): Bologna, Palermo, Venezia, Napoli.
-- Roma, pioggia: completezza di Tor Vergata nel 2024 e 2025 da misurare; il 2026 non è ancora pubblicato.
+- Pioggia di Venezia, Napoli e Palermo: MeteoHub (vedi sotto), scelta di Michele in attesa.
+- Roma, pioggia: Tor Vergata ha 273 giorni completi nel 2024 (quasi nulla tra metà gennaio e l'inizio di aprile) e 362 nel 2025; il 2026 non è ancora pubblicato.
 - Milano: pioggia di marzo-maggio 2026 non ancora pubblicata nei due dataset regionali.
 - Ora di emissione delle previsioni storiche stimata (`issue_time_exact = false`).
 - Pioggia GFS oltre 120 h: eventuale segnalazione a Open-Meteo solo con l'ok di Michele.
@@ -82,14 +82,16 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 - **Milano**: ARPA Lombardia (CC0), Lambrate 2006, 10 minuti. 346 giorni completi nel 2024 (1.610 mm), 355 nel 2025. Juvara è più vicino a Linate ma nel 2024 segna circa un quarto in meno delle stazioni attorno.
 - **Bolzano**: Provincia (CC0), 83200MS, 5 minuti. 365 giorni completi nel 2024 (813 mm) e nel 2025 (676 mm).
 - **Bari**: ARPA Puglia (CC BY). La stazione prevista, Corso Trieste, è guasta (55 mm in tutto il 2024). Carbonara (rete RRQA, id 16) segna 0 mm a settembre e ottobre 2024 e manca a novembre. Scelta approvata (F8): Molfetta (RRQA, id 21), a 14,7 km dall'aeroporto, oraria (ora solare, UTC+1), 361 giorni completi nel 2024 e 360 nel 2025 usando solo i valori con codice 1 (corretto), non i ricostruiti; più asciutta delle vicine (283 mm nel 2024).
-- **Roma**: i CSV della Regione Lazio non hanno coordinate e vari mesi del 2024 danno errore 500. Scelta approvata (F8): ARPA Lazio, rete micrometeorologica, Tor Vergata AL001 (41,84153, 12,64792, 104 m; 6,5 km da Ciampino), ogni 30 minuti, CC BY, un file per anno 2013-2025 su `www.arpalazio.it`. Il minuto `60` è l'ora piena successiva. Il sito non è raggiungibile dall'ambiente cloud: si scarica dal PC.
+- **Roma**: i CSV della Regione Lazio non hanno coordinate e vari mesi del 2024 danno errore 500. Scelta approvata (F8): ARPA Lazio, rete micrometeorologica, Tor Vergata AL001 (41,84153, 12,64792, 104 m; 6,5 km da Ciampino), ogni 30 minuti, CC BY, un file per anno 2013-2025 su `www.arpalazio.it`. Il minuto `60` è l'ora piena successiva. 
+- **Bologna**: Arpae (CC BY 4.0), Bologna idrografico, 6 km dall'aeroporto, 15 minuti, un file al mese. 365 giorni completi nel 2024 (1.039 mm) e 364 nel 2025.
+- **Venezia, Napoli, Palermo** (proposta F9): [MeteoHub](https://meteohub.agenziaitaliameteo.it) di ItaliaMeteo, reti regionali della Protezione Civile, CC BY 4.0, dati a 1-5 minuti. Archivio dichiarato da ottobre 2020 (da un inventario di terzi, non ancora provato): serve un account gratuito con l'archivio abilitato; senza account solo gli ultimi 10 giorni. Pluviometri vicini attivi il 23/12/2026: Zuccarello (4,1 km da Venezia Tessera), Napoli Capodimonte (5,3 km), Partinico SIAS (12,3 km da Punta Raisi) e Torretta (13,6 km). Può coprire anche i vuoti di Roma.
 - L'orario di Bari e Roma indica la fine dell'intervallo in ora solare: verificato con il baricentro della radiazione nei giorni sereni.
 
 ## Prossimo passo concreto
 
 1. Sul PC, un import alla volta: `import-observations`, `import-metar`, `qc`, poi `import-history` (circa 5 giorni di limiti Open-Meteo per gli 8 aeroporti e Corciano).
 2. Confrontare `ghcnh` e `dwd_poi` con i METAR OGIMET (F7) e presentare l'esito.
-3. Pioggia di Milano, Bolzano, Roma e Bari: codice pronto (`import-rain`, accumuli 6 e 24 ore), da eseguire sul PC con `import-history` per i quattro nuovi punti.
+3. Pioggia di Milano, Bolzano, Bologna, Roma e Bari: codice pronto (`import-rain`, accumuli 6 e 24 ore), da eseguire sul PC con `import-history` per i cinque nuovi punti.
 4. `verify` sul 2024 per tutti i siti e rapporto del passo 4.
 
 ## Come si lavora (pratica)

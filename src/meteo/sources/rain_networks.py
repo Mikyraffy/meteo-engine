@@ -15,22 +15,27 @@ Reti (approvate con F5 il 23 dic 2026, condizioni verificate lo stesso giorno):
 - ARPA Lazio, rete micrometeorologica, licenza CC BY: valori ogni 30 minuti in
   ora solare, riferiti alla fine dell'intervallo (stesso controllo sulla
   radiazione). Un file per anno con tutte le stazioni; il minuto ``60`` è l'ora
-  piena successiva. L'anno esce solo dopo la sua fine e i file non si
-  sovrappongono: si perde l'accumulo di 6 ore a cavallo di Capodanno.
+  piena successiva. L'anno esce solo dopo la sua fine;
+- Arpae Emilia-Romagna, licenza CC BY 4.0: un file JSON compresso al mese con
+  tutte le stazioni, orari UTC a fine intervallo, valori ogni 15 minuti. Si
+  scartano quelli che la rete segna come inaffidabili (``B33007`` = 0).
 
 Regole:
 - valori mancanti, negativi o non validi non si sostituiscono: un accumulo
   esiste solo se ci sono TUTTE le misure dell'intervallo;
 - 24 ore: giorno pluviometrico che si chiude a ``day_end_utc_hour`` (23 UTC,
   come per la rete Umbria); 6 ore: 00, 06, 12 e 18 UTC (S8, F4);
-- dove il servizio lo permette le richieste si sovrappongono di un giorno per lato, così nessun accumulo si
-  perde al confine tra due periodi.
+- nessun accumulo si perde al confine tra due periodi: Lombardia e Bolzano si
+  chiedono con un giorno in più per lato; per i file fissi (Puglia, Lazio,
+  Emilia-Romagna) si aggiunge in lettura l'ultimo giorno del file precedente.
 """
 
 from __future__ import annotations
 
+import gzip
 import io
 import json
+import zlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
@@ -42,7 +47,10 @@ LOMBARDIA = "arpa_lombardia"
 BOLZANO = "provincia_bolzano"
 PUGLIA = "arpa_puglia"
 LAZIO = "arpa_lazio"
-SOURCES = (LOMBARDIA, BOLZANO, PUGLIA, LAZIO)
+ARPAE = "arpae"
+SOURCES = (LOMBARDIA, BOLZANO, PUGLIA, LAZIO, ARPAE)
+# File fissi senza sovrapposizione: serve la coda del periodo precedente.
+FIXED_FILES = (PUGLIA, LAZIO, ARPAE)
 
 LOMBARDIA_URL = "https://www.dati.lombardia.it/resource/{dataset}.csv"
 LOMBARDIA_DATASETS = ("pstb-pga6", "647i-nhxk")  # prima l'archivio, poi i dati recenti
@@ -50,11 +58,13 @@ LOMBARDIA_MAX_ROWS = 60_000
 BOLZANO_URL = "https://geoservices.buergernetz.bz.it/services/meteo/v1/timeseries"
 PUGLIA_URL = "https://dati.arpa.puglia.it/Meteo/dati_rrqa.jsp"
 LAZIO_URL = "https://www.arpalazio.it/documents/20124/163276/{year}_all.csv"
+ARPAE_URL = "https://dati-simc.arpae.it/opendata/osservati/meteo/storico/{month:%Y-%m}.json.gz"
 
-STEP_MINUTES = {LOMBARDIA: 10, BOLZANO: 5, PUGLIA: 60, LAZIO: 30}
-SUFFIX = {LOMBARDIA: ".csv", BOLZANO: ".json", PUGLIA: ".csv", LAZIO: ".csv"}
+STEP_MINUTES = {LOMBARDIA: 10, BOLZANO: 5, PUGLIA: 60, LAZIO: 30, ARPAE: 15}
+SUFFIX = {LOMBARDIA: ".csv", BOLZANO: ".json", PUGLIA: ".csv", LAZIO: ".csv",
+          ARPAE: ".json.gz"}
 # Mesi per richiesta: restano sotto i limiti di righe dei due servizi.
-MONTHS_PER_REQUEST = {LOMBARDIA: 12, BOLZANO: 3, PUGLIA: 12, LAZIO: 12}
+MONTHS_PER_REQUEST = {LOMBARDIA: 12, BOLZANO: 3, PUGLIA: 12, LAZIO: 12, ARPAE: 1}
 SOLAR_TIME = "Etc/GMT-1"  # ora solare italiana = UTC+1
 UTC_OFFSET = {"CET": "+01:00", "CEST": "+02:00"}
 UNIT = "mm"
@@ -76,11 +86,11 @@ class Request:
     @property
     def url(self) -> str:
         return {LOMBARDIA: LOMBARDIA_URL.format(dataset=self.dataset), BOLZANO: BOLZANO_URL, PUGLIA: PUGLIA_URL,
-                LAZIO: LAZIO_URL.format(year=self.start.year)}[self.source]
+                LAZIO: LAZIO_URL.format(year=self.start.year), ARPAE: ARPAE_URL.format(month=self.start)}[self.source]
 
     @property
     def params(self) -> dict[str, str]:
-        if self.source == LAZIO:
+        if self.source in (LAZIO, ARPAE):
             return {}
         if self.source == PUGLIA:
             return {"id_station": self.station_id, "year": str(self.start.year)}
@@ -101,6 +111,7 @@ class ParseStats:
     discarded: int = 0  # mancanti, negativi o non validi secondo la rete
     conflicting: int = 0  # stesso istante con valori diversi: scartati
     windows: dict[int, int] = field(default_factory=dict)  # ore -> accumuli completi
+    tail: pd.DataFrame | None = None  # misure dell'ultimo giorno, per il periodo successivo
 
 
 def requests_for(source: str, station_id: str, location_id: str, start_year: int, now: datetime) -> list[Request]:
@@ -183,6 +194,35 @@ def _read_lazio(body: bytes, station_id: str) -> pd.DataFrame:
     return pd.DataFrame({"time": time.dt.tz_convert("UTC"), "value": pd.to_numeric(df["Prec"], errors="coerce")})
 
 
+def _read_arpae(body: bytes, station_id: str) -> pd.DataFrame:
+    """``station_id``: rete:longitudine:latitudine, come nel file (gradi per 100000)."""
+    network, lon, lat = station_id.split(":")
+    # Un file mensile ha centinaia di migliaia di righe: si decodificano solo quelle della stazione.
+    marker = f'"lon": {lon}, "lat": {lat},'.encode()
+    times, values, lines = [], [], 0
+    try:
+        with gzip.open(io.BytesIO(body)) as fh:
+            for line in fh:
+                lines += 1
+                if marker not in line:
+                    continue
+                record = json.loads(line)
+                if record["network"] != network:
+                    continue
+                for block in record["data"]:
+                    if block.get("timerange") == [1, 0, 900] and "B13011" in block["vars"]:
+                        rain = block["vars"]["B13011"]
+                        reliable = (rain.get("a") or {}).get("B33007") != 0
+                        times.append(record["date"])
+                        values.append(rain["v"] if reliable else None)
+        time = pd.to_datetime(pd.Series(times, dtype=str), format="ISO8601", utc=True)
+    except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise RainFormatError(f"File illeggibile: {exc}") from exc
+    if not lines:
+        raise RainFormatError("File vuoto")
+    return pd.DataFrame({"time": time, "value": pd.to_numeric(pd.Series(values, dtype=object)).astype(float)})
+
+
 def _read(body: bytes, request: Request) -> pd.DataFrame:
     if request.source == LOMBARDIA:
         return _read_lombardia(body)
@@ -190,6 +230,8 @@ def _read(body: bytes, request: Request) -> pd.DataFrame:
         return _read_bolzano(body)
     if request.source == PUGLIA:
         return _read_puglia(body, request.station_id)
+    if request.source == ARPAE:
+        return _read_arpae(body, request.station_id)
     return _read_lazio(body, request.station_id)
 
 
@@ -202,13 +244,18 @@ def accumulate(series: pd.DataFrame, step_minutes: int, hours: int, close_utc_ho
 
 
 def parse(body: bytes, request: Request, now: datetime, retrieved: datetime, download_id: str,
-          day_end_utc_hour: int, availability_days: float) -> tuple[pd.DataFrame, ParseStats]:
+          day_end_utc_hour: int, availability_days: float,
+          previous: pd.DataFrame | None = None) -> tuple[pd.DataFrame, ParseStats]:
     raw = _read(body, request)
     stats = ParseStats(rows=len(raw))
+    if len(raw):
+        stats.tail = raw[raw["time"] > raw["time"].max() - pd.Timedelta(days=1)]
+    if previous is not None:
+        raw = pd.concat([previous, raw], ignore_index=True)
     step = STEP_MINUTES[request.source]
     good = raw[(raw["value"] >= 0) & (raw["time"] == raw["time"].dt.floor(f"{step}min"))
                & (raw["time"] <= pd.Timestamp(now))]
-    stats.discarded = len(raw) - len(good)
+    stats.discarded = len(raw) - len(good)  # comprese quelle della coda
     good = good.drop_duplicates()
     conflict = good.duplicated("time", keep=False)
     stats.conflicting = int(conflict.sum())

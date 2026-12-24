@@ -524,7 +524,7 @@ def import_regional_rain(config: Config, store: Store, clock: Clock, fetcher: Fi
 
 def import_rain_networks(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
                          start_year: int | None = None) -> ObservationSummary:
-    """Pioggia a 6 e 24 ore dalle reti con dati orari o più fitti (Milano, Bolzano, Bari, Roma)."""
+    """Pioggia a 6 e 24 ore dalle reti con dati orari o più fitti (Milano, Bolzano, Bari, Roma, Bologna)."""
     cfg = config.rain_networks
     start_year = start_year or int(cfg["start_year"])
     settle = timedelta(days=int(cfg["settle_days"]))
@@ -535,13 +535,22 @@ def import_rain_networks(config: Config, store: Store, clock: Clock, fetcher: Fi
         if loc.station_source not in rn.SOURCES or not loc.station_id:
             continue
         seen: set = set()  # accumuli già letti in questa esecuzione: vale il primo (archivio)
-        for request in rn.requests_for(loc.station_source, loc.station_id, loc.id, start_year, clock.now):
-            label = f"{loc.id} {request.start:%Y-%m} {request.dataset}".strip()
+        requests_ = rn.requests_for(loc.station_source, loc.station_id, loc.id, start_year, clock.now)
+
+        def settled(request: rn.Request) -> bool:
             fetched = last_ok.get(request_hash(request))
             closed_at = datetime.combine(request.end, datetime.min.time(), UTC) + settle
-            if fetched is not None and fetched.to_pydatetime() >= closed_at:
-                summary.files_skipped_cached += 1
-                continue
+            return fetched is not None and fetched.to_pydatetime() >= closed_at
+
+        todo = [i for i, request in enumerate(requests_) if not settled(request)]
+        if loc.station_source in rn.FIXED_FILES:
+            # Serve anche il file precedente, per gli accumuli a cavallo dei due.
+            todo = sorted(set(todo) | {i - 1 for i in todo if i > 0})
+        summary.files_skipped_cached += len(requests_) - len(todo)
+        tails: dict[int, pd.DataFrame | None] = {}
+        for i in todo:
+            request = requests_[i]
+            label = f"{loc.id} {request.start:%Y-%m} {request.dataset}".strip()
             try:
                 body, download_id, finished, _ = fetcher.fetch(request, rn.SUFFIX[request.source])
             except DownloadFailed as exc:
@@ -561,12 +570,15 @@ def import_rain_networks(config: Config, store: Store, clock: Clock, fetcher: Fi
             try:
                 df, stats = rn.parse(body, request, clock.now, finished, download_id,
                                      int(config.regione_umbria["day_end_utc_hour"]),
-                                     float(cfg["availability_days"][request.source]))
+                                     float(cfg["availability_days"][request.source]),
+                                     previous=tails.get(i - 1))
             except rn.RainFormatError as exc:
                 fetcher.complete("quarantined", 0, str(exc))
                 summary.quarantined += 1
                 summary.messages.append(f"{label}: in quarantena: {exc}")
                 continue
+            if request.source in rn.FIXED_FILES:
+                tails[i] = stats.tail
             keys = list(zip(df["variable"], df["valid_time"]))
             df = df[[k not in seen for k in keys]]
             seen.update(keys)

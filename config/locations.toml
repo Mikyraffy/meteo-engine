@@ -140,6 +140,20 @@ active = true
 notes = "Coordinate dell'aeroporto (OurAirports), coerenti al primo d'arco con Meteostat e NOAA/NWS. Quota della stazione da Meteostat; terreno SRTM circa 34 m. Da confermare con WMO OSCAR."
 
 [[location]]
+id = "bologna_pioggia"
+name = "Bologna (pioggia, Bologna idrografico)"
+station_name = "Bologna idrografico"
+station_source = "arpae"
+station_id = "simnbo:1134611:4449972"
+latitude = 44.49972
+longitude = 11.34611
+elevation_m = 84
+verified = false
+active = true
+variables = ["precipitation"]
+notes = "Rete Arpae, a 6 km dall'aeroporto. Canocchia (0,7 km) è più vicina ma nel 2024 perde 26 giorni e segna circa un terzo in meno. Coordinate e quota dalla fonte."
+
+[[location]]
 id = "roma"
 name = "Roma"
 station_name = "Roma Ciampino"

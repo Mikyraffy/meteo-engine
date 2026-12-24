@@ -1,5 +1,6 @@
 """Pluviometri con dati sotto l'ora: orari, accumuli completi, import e verifica a 6 ore."""
 
+import gzip
 import json
 from datetime import UTC, date, datetime
 
@@ -127,6 +128,41 @@ def test_lazio_valori_mancanti(missing):
     assert values(df, "precipitation_24h") == {}
 
 
+ARPAE_ID = "simnbo:1134611:4449972"
+
+
+def arpae_gz(start, periods, bad=None):
+    lines = []
+    for i, t in enumerate(pd.date_range(start, periods=periods, freq="15min")):
+        rain = {"v": 0.1, "a": {"B33007": 0}} if i == bad else {"v": 0.1}
+        for net, lon in (("simnbo", 1134611), ("urbane", 1134611), ("simnbo", 1100000)):
+            lines.append(json.dumps({"network": net, "lon": lon, "lat": 4449972, "date": f"{t:%Y-%m-%dT%H:%M:%SZ}",
+                                     "data": [{"vars": {"B01019": {"v": "x"}}},
+                                              {"timerange": [1, 0, 900], "vars": {"B13011": rain}},
+                                              {"timerange": [1, 0, 3600], "vars": {"B13011": {"v": 9.0}}}]}))
+    return gzip.compress("\n".join(lines).encode())
+
+
+def test_arpae_stazione_qualita_e_quarantena():
+    # Dalle 23:15 UTC del 29/2 alle 23:00 del 1/3: 96 misure da 15 minuti di una sola stazione.
+    df = parse_as(arpae_gz("2024-02-29 23:15", 96), rn.ARPAE, ARPAE_ID)
+    assert values(df, "precipitation_24h") == {"01 23": pytest.approx(9.6)}
+    assert values(parse_as(arpae_gz("2024-02-29 23:15", 96, bad=3), rn.ARPAE, ARPAE_ID), "precipitation_24h") == {}
+    for body in (b"<html>errore</html>", arpae_gz("2024-02-29 23:15", 96)[:200], gzip.compress(b"")):
+        with pytest.raises(rn.RainFormatError):
+            parse_as(body, rn.ARPAE, ARPAE_ID)
+
+
+def test_accumulo_a_cavallo_di_due_file():
+    req = rn.Request(rn.ARPAE, ARPAE_ID, "x", date(2024, 3, 1), date(2024, 4, 1))
+    first = rn.parse(arpae_gz("2024-02-29 00:00", 96), req, NOW, NOW, "d", 23, 1)[1]
+    march = arpae_gz("2024-03-01 00:00", 93)  # fino alle 23:00
+    alone = rn.parse(march, req, NOW, NOW, "d", 23, 1)[0]
+    joined = rn.parse(march, req, NOW, NOW, "d", 23, 1, previous=first.tail)[0]
+    assert values(alone, "precipitation_24h") == {}
+    assert values(joined, "precipitation_24h")["01 23"] == pytest.approx(9.6)
+
+
 def test_periodi_delle_richieste():
     bz = rn.requests_for(rn.BOLZANO, "83200MS", "bolzano_pioggia", 2024, NOW)
     assert [(r.start, r.end) for r in bz] == [(date(2024, 1, 1), date(2024, 4, 1)), (date(2024, 4, 1), date(2024, 7, 1))]
@@ -151,6 +187,9 @@ class FakeSession:
             return FakeResponse(bolzano_json("2024-03-01 23:05", 288) if params["date_from"] < "20240301" else b"[]")
         if "arpalazio" in url:
             return FakeResponse(b"", 404)  # anno non ancora pubblicato
+        if "arpae" in url:
+            return FakeResponse(arpae_gz("2024-02-29 00:00" if "2024-02" in url else "2024-03-01 00:00", 96)
+                                if "2024-02" in url or "2024-03" in url else arpae_gz("2024-01-01 12:00", 1))
         if "puglia" in url:
             return FakeResponse(puglia_csv(periods=0))
         # I due dataset lombardi danno valori diversi per lo stesso giorno: vale l'archivio.
@@ -166,16 +205,20 @@ def test_import_e_seconda_esecuzione(config, store):
         return import_rain_networks(config, store, Clock.at(now), fetcher, start_year=2024)
 
     first = run(NOW)
-    assert first.failed == 0 and first.quarantined == 0 and first.rows_written == 8
+    assert first.failed == 0 and first.quarantined == 0 and first.rows_written == 16
+    # Il giorno che chiude l'1/3 alle 23 UTC unisce i file Arpae di febbraio e marzo.
+    bologna = store.read("observations", Clock.at(NOW), where={"location_id": "bologna_pioggia"})
+    assert values(bologna, "precipitation_24h") == {"01 23": pytest.approx(9.6)}
     assert first.files_missing == 1
     obs = store.read("observations", Clock.at(NOW), where={"location_id": "milano_pioggia"})
     assert values(obs, "precipitation_24h") == {"01 23": pytest.approx(14.4)}
     second = run(NOW)
     assert second.rows_written == 0 and second.files_skipped_cached == 0
-    # Dopo settle_days il primo trimestre di Bolzano, scaricato a periodo concluso, non si riscarica più.
+    # Dopo settle_days i periodi conclusi non si riscaricano più: il primo trimestre di Bolzano e i file
+    # Arpae di gennaio e febbraio (marzo serve ancora per la coda di aprile).
     late = datetime(2024, 5, 20, tzinfo=UTC)
     run(late)
-    assert run(late).files_skipped_cached == 1
+    assert run(late).files_skipped_cached == 3
 
 
 def test_coppie_a_6_ore():

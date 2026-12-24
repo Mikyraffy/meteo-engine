@@ -37,7 +37,8 @@ publication_day = 15
 
 [rain_networks]
 # Pluviometri con dati orari o più fitti (F4 e F5, 2026-12-23): ARPA Lombardia
-# e Provincia di Bolzano (CC0), ARPA Puglia e ARPA Lazio (CC BY, F8).
+# e Provincia di Bolzano (CC0), ARPA Puglia e ARPA Lazio (CC BY, F8),
+# Arpae Emilia-Romagna (CC BY 4.0, F5).
 # Accumuli di 6 e 24 ore solo se completi. Il giorno si chiude a
 # [regione_umbria].day_end_utc_hour anche qui.
 start_year = 2024
@@ -48,6 +49,7 @@ settle_days = 45
 # STIME prudenti di quando il dato era pubblico, in giorni dalla misura.
 arpa_lombardia = 1
 provincia_bolzano = 1
+arpae = 1
 # Il 23/12/2026 l'ultimo giorno completo pubblicato era il 7/9/2026.
 arpa_puglia = 120
 # Giorni dalla FINE DELL'ANNO: esce un file per anno.
@@ -105,6 +107,7 @@ hourly = "venezia"
 [[verification.site]]
 id = "bologna"
 hourly = "bologna"
+rain = "bologna_pioggia"
 
 [[verification.site]]
 id = "roma"
