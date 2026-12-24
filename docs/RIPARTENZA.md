@@ -53,7 +53,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 4. ⏳ Tutte le 10 località; stazione regionale per Corciano. In corso dal 23 dicembre.
 5. ⏳ Correzione del bias e primo backtesting sul 2025: codice pronto (`meteo backtest`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
 6. ⏳ Pesi dinamici e confronto con i pesi uguali: codice pronto (`meteo weights`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
-7. ⏳ Calibrazione e incertezza: codice pronto (`meteo intervals`), prova pilota su Perugia da eseguire sul PC.
+7. ⏳ Calibrazione e incertezza: codice pronto (`meteo intervals`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
 8. Test finale 2026 a metodo congelato.
 9. Esercizio quotidiano: scheduler, archivio proprio, backup.
 10. API, poi dashboard.
@@ -123,8 +123,25 @@ Mesi di conferma, anticipo 1-7, modelli corretti. Non basta per adottare i pesi 
 
 - Il guadagno grande viene dal combinare i modelli; i pesi aggiungono circa l'1% o meno, nulla per vento e pioggia. Superano la prova 12 casi su 49 (grandezza x anticipo).
 - Per la pioggia il confronto con un modello singolo non è alla pari: il singolo dà solo sì o no.
-- n0 scelto = 30, il valore più basso provato (120 per la pioggia): aggiunto 10 con C10, da provare.
+- n0 scelto = 30, il valore più basso provato (120 per la pioggia): aggiunto 10 con C10: guadagno quasi nullo, non serve scendere oltre.
 - Cambi bruschi: nessun avviso, ma in una simulazione la segnalazione trovava quasi solo cambi di circa 4 °C: tolta con C11.
+
+## Prova pilota del passo 7: Perugia 2025 (24 dicembre 2026)
+
+Commit 5393985, scelte nei mesi dispari, risultati nei mesi pari, centro = media semplice dei modelli corretti (C1). Una sola località: niente si adotta.
+
+| Grandezza | Finestra | CRPS grezzo | CRPS ampiezza fissa | CRPS ampiezza variabile | Copertura dell'80% | Copertura senza calibrazione |
+| --- | --- | --- | --- | --- | --- | --- |
+| Temperatura | 365 gg | 1,112 | 1,096 | 1,087 | 78,5% | 63,6% |
+| Punto di rugiada | 365 gg | 1,065 | 1,045 | 1,038 | 79,4% | 70,5% |
+| Pressione | 365 gg | 0,917 | 0,905 | 0,890 | 81,6% | 63,4% |
+| Vento | 90 gg | 0,936 | 0,810 | 0,804 | 80,4% | 30,1% |
+
+- L'ampiezza variabile supera la prova per tutte e quattro, ma sull'ampiezza fissa guadagna meno del 2%. Copertura tra 77,4% e 83,7% a ogni anticipo.
+- Pioggia nelle 24 ore (Brier calibrato contro quota di modelli e frequenza storica): 0,1 mm 0,157 contro 0,195 e 0,233, migliora su entrambe; 1 mm 0,101 contro 0,112 e 0,174, 5 mm 0,068 contro 0,079 e 0,108, dimostrato solo sulla frequenza; 10 mm 0,054 contro 0,064 e 0,052, non batte la frequenza (solo 8 giorni).
+- Livelli: l'errore cresce da ALTA a MOLTO BASSA per temperatura (0,99-2,13 °C), rugiada (0,93-2,13 °C), pressione (0,46-2,49 hPa) e vento (0,76-1,59 m/s). Pioggia non determinata: ALTA e BUONA invertite di poco (0,03 e 0,02).
+- Declassamento per modelli in disaccordo: provato per temperatura e vento, non per rugiada, pressione e pioggia. "Mancano modelli" non è mai scattato: non valutabile.
+- Pesi ripetuti con n0 = 10: scelto ovunque tranne la pioggia (120), guadagno su 30 quasi nullo; stessi 12 casi su 49. La temperatura sull'insieme degli anticipi passa da p 0,026 a p 0,056: non dimostrato.
 
 ## Prossimo passo concreto
 
