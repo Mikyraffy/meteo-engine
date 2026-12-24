@@ -49,7 +49,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 2. ✅ Previsioni Open-Meteo: 11 modelli a Perugia 2024-2026 (incluso `ecmwf_ifs025`), più Ponte Felcino per la pioggia.
 3. ✅ Osservazioni, controllo qualità, coppie e metriche per modello a Perugia sul 2024. Chiuso il 23 dicembre come ACCEPTABLE (F1).
 4. ⏳ Tutte le 10 località; stazione regionale per Corciano. In corso dal 23 dicembre.
-5. ⏳ Correzione del bias e primo backtesting sul 2025: codice pronto (`meteo backtest`), prova pilota su Perugia da eseguire sul PC.
+5. ⏳ Correzione del bias e primo backtesting sul 2025: codice pronto (`meteo backtest`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
 6. Pesi dinamici e confronto con i pesi uguali.
 7. Calibrazione e incertezza.
 8. Test finale 2026 a metodo congelato.
@@ -89,13 +89,29 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 - **Venezia, Napoli, Palermo** (F9, non approvata: Michele non vuole creare un account): [MeteoHub](https://meteohub.agenziaitaliameteo.it) di ItaliaMeteo, reti regionali della Protezione Civile, CC BY 4.0, dati a 1-5 minuti. Archivio dichiarato da ottobre 2020 (da un inventario di terzi, non ancora provato): serve un account gratuito con l'archivio abilitato; senza account solo gli ultimi 10 giorni. Pluviometri vicini attivi il 23/12/2026: Zuccarello (4,1 km da Venezia Tessera), Napoli Capodimonte (5,3 km), Partinico SIAS (12,3 km da Punta Raisi) e Torretta (13,6 km). Può coprire anche i vuoti di Roma.
 - L'orario di Bari e Roma indica la fine dell'intervallo in ora solare: verificato con il baricentro della radiazione nei giorni sereni.
 
+## Prova pilota del passo 5: Perugia 2025 (24 dicembre 2026)
+
+Mesi di conferma (pari), anticipo 1-7, 11 modelli. Non basta per adottare un metodo (B2).
+
+| Grandezza | Metodo che supera la prova | MAE prima | MAE dopo |
+| --- | --- | --- | --- |
+| Temperatura (°C) | media mobile 0,05 | 1,877 | 1,730 |
+| Punto di rugiada (°C) | media mobile 0,05 | 1,826 | 1,743 |
+| Pressione (hPa) | regressione | 1,464 | 1,366 |
+| Vento (m/s) | regressione | 1,359 | 1,194 |
+| Umidità (%), ricalcolata | - | 9,166 | 8,674 |
+
+- Sulla media semplice dei modelli il guadagno è netto per vento (circa 10-16% fino al giorno 5) e pressione (dal 21% al giorno 1 al 3% al giorno 5); per temperatura non è dimostrato, per rugiada e umidità è quasi nullo.
+- Peggiorano 29 strati su 281, di cui 16 di `ecmwf_ifs` (storico corto).
+- La carta CUSUM dà 212 segnalazioni: troppe, così non è utile. Causa probabile (da verificare): errori correlati da un giorno all'altro. Ogni modifica va proposta a Michele.
+
 ## Prossimo passo concreto
 
 1. Sul PC, un import alla volta: `import-observations`, `import-metar`, `qc`, poi `import-history` (circa 5 giorni di limiti Open-Meteo per gli 8 aeroporti e Corciano).
 2. Dopo `import-history`: rieseguire `import-observations` (rilegge i file con le origini F7) e `qc`.
 3. Pioggia di Milano, Bolzano, Bologna, Roma e Bari: codice pronto (`import-rain`, accumuli 6 e 24 ore), da eseguire sul PC con `import-history` per i cinque nuovi punti.
 4. `verify` sul 2024 per tutti i siti e rapporto del passo 4.
-5. Prova pilota del passo 5, in sola lettura e possibile anche durante `import-history`: `uv run meteo backtest --site perugia`. Rapporto in `reports/bias-perugia-20250101-20260101.md`.
+5. Ripetere `meteo backtest` su Perugia dopo la rilettura Meteostat, poi su tutti i siti con osservazioni orarie (`--site` ripetuto), e proporre l'adozione.
 
 ## Come si lavora (pratica)
 
