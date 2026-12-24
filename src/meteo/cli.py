@@ -1,8 +1,8 @@
 """Riga di comando: ``meteo <comando>``.
 
 Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
-``import-rain``, ``import-metar``, ``qc``, ``verify``, ``update``, ``report``.
-``verify`` e ``backtest`` arrivano ai passi successivi.
+``import-rain``, ``import-metar``, ``qc``, ``verify``, ``backtest``, ``update``,
+``report``.
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .backtest import backtest
+from .backtest import render_markdown as render_backtest
 from .clock import Clock
 from .config import ConfigError, load_config
 from datetime import UTC, date, datetime
@@ -165,6 +167,27 @@ def cmd_verify(args) -> int:
     return 0
 
 
+def cmd_backtest(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.at(datetime.now(UTC))
+    start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    try:
+        with RunRegistry(store, config).run("backtest", clock):
+            res = backtest(config, store, clock, start, end, args.site)
+    except ClosedPeriodError as exc:
+        print(f"Rifiutato: {exc}", file=sys.stderr)
+        return 4
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    name = args.site[0] if len(args.site) == 1 else f"{len(args.site)}-localita"
+    path = out_dir / f"bias-{name}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+    path.write_text(render_backtest(res, config, datetime.now(UTC)), encoding="utf-8")
+    print(f"Rapporto scritto: {path}")
+    return 0
+
+
 def cmd_update(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
@@ -224,6 +247,12 @@ def main(argv: list[str] | None = None) -> int:
     ver.add_argument("--end", default="2025-01-01", help="Esclusa")
     ver.add_argument("--site", action="append", help="Sito di verifica (ripetibile); predefiniti: tutti")
     ver.set_defaults(func=cmd_verify)
+
+    back = sub.add_parser("backtest", help="Prova della correzione del bias (passo 5, solo 2025)")
+    back.add_argument("--start", default="2025-01-01", help="Inizio delle metriche; prima solo avvio")
+    back.add_argument("--end", default="2026-01-01", help="Esclusa")
+    back.add_argument("--site", action="append", required=True, help="Sito con osservazioni orarie (ripetibile)")
+    back.set_defaults(func=cmd_backtest)
 
     sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
 

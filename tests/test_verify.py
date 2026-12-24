@@ -16,7 +16,7 @@ START, END = datetime(2024, 1, 1, tzinfo=UTC), datetime(2025, 1, 1, tzinfo=UTC)
 def test_periodo_chiuso_rifiutato(config):
     check_period(config, START, END, allow_closed=False)
     with pytest.raises(ClosedPeriodError):
-        check_period(config, START, datetime(2025, 1, 2, tzinfo=UTC), allow_closed=False)
+        check_period(config, START, datetime(2026, 1, 2, tzinfo=UTC), allow_closed=False)
     with pytest.raises(ClosedPeriodError):
         check_period(config, datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 2, 1, tzinfo=UTC), False)
 

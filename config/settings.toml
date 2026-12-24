@@ -68,8 +68,9 @@ availability_delay_hours = 1
 
 [verification]
 # Periodi (S7): 2024 avvio, 2025 validazione, 2026 test chiuso.
-# Metriche consentite solo prima di questa data (approvato il 2026-12-21).
-open_until = "2025-01-01"
+# Metriche consentite solo prima di questa data. Il 2025 è stato aperto con il
+# passo 5 (scelta B1, approvata da Michele il 2026-12-24); il 2026 resta CHIUSO.
+open_until = "2026-01-01"
 
 # Esclusioni approvate da Michele (2026-12-21): pioggia GFS oltre 120 h circa un
 # terzo del dovuto (blocchi di 3 ore divisi per 3 troppo spesso). Esclusa da
@@ -126,6 +127,30 @@ rain = "bari_pioggia"
 [[verification.site]]
 id = "palermo"
 hourly = "palermo"
+
+[backtest]
+# Correzione del bias e prova sul 2025 (passo 5, B1-B6, approvati il 2026-12-24).
+# Lo stato si aggiorna una volta al giorno a quest'ora UTC.
+emission_utc_hour = 8
+# Memorie confrontate; la scelta usa i mesi dispari, la conferma i mesi pari (B4).
+alphas = [0.02, 0.05, 0.1]
+# Sotto questi giorni di dati nessuna correzione.
+min_days = 30
+wind_factor_limits = [0.5, 2.0]
+# Regressione (B3): ultimi giorni + finestra attorno alla data nell'anno prima.
+regression_recent_days = 45
+regression_season_days = 45
+regression_min_days = 60
+regression_fallback_alpha = 0.05
+# Osservazioni disponibili più tardi di così non aggiornano le stime (revisioni).
+max_obs_delay_days = 7
+# Uno strato (modello, anticipo) conta solo con almeno questi giorni in ogni metà.
+min_stratum_days = 30
+# Molti ricampionamenti: con la correzione di Holm servono p molto piccoli.
+n_boot = 10000
+# Segnalazione dei cambi bruschi (B6): valori usuali della carta CUSUM.
+cusum_slack = 0.5
+cusum_threshold = 5.0
 
 [qc]
 # Regole di controllo qualità v1 (approvate da Michele il 2026-12-20).

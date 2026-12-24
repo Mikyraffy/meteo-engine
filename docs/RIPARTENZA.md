@@ -40,6 +40,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 - **E2** (21 dic) Pioggia GFS oltre 120 h esclusa da metriche e pesi: dal giorno 5 i blocchi di 3 ore risultano divisi per 3 troppo spesso (totali circa un terzo del dovuto, probabile problema a monte su Open-Meteo). Regola in `config/settings.toml` `[[verification.exclude]]`; i dati restano in archivio, nulla viene modificato.
 - **Passo 3, regole approvate (20-21 dic):** Meteostat solo righe `isd_lite`/`metar` (niente MOSMIX né valori futuri); la pressione Meteostat è QNH (`pressure_qnh`). Pioggia dalla rete Regione Umbria solo giornaliera (24 h; 6 h sospese), punto `perugia_pioggia` = Ponte Felcino 354200. METAR OGIMET di LIRZ dal 2024 per vento e punto di rugiada. Pluviometro di Corciano 485200 tenuto così com'è (totali circa doppi delle vicine: decisione di Michele, non correggere né sostituire). Controllo qualità v1 (etichette valid/suspect/invalid, mai modificare i valori; previsioni impossibili riportate al limite fisico); regola "temperatura costante 24 h" lasciata invariata. Metriche del passo 3 solo sul 2024; il codice rifiuta i periodi chiusi (`open_until = "2025-01-01"`). Confronto tra modelli su campione comune (modelli con almeno metà delle coppie del più completo, ore in cui sono tutti presenti, minimo 3).
 - **F1-F7** (23 dic, [documento](https://claude.ai/artifact/8QSpGtBFTUL763qZ9M9snZ)): **F1** passo 3 chiuso come ACCEPTABLE. **F2** pressione osservata al livello del mare ricavata da QNH, quota e temperatura (+0,5 hPa ai QNH da METAR, troncati). **F3** umidità relativa da temperatura e rugiada, stessa formula su previsioni e osservazioni. **F4** pioggia a 6 ore solo dove i dati sono sotto l'ora. **F5** METAR OGIMET per gli 8 aeroporti, pioggia regionale a ondate: prima Milano, Bolzano, Roma, Bari; poi Bologna, Palermo, Venezia, Napoli dopo verifica di accesso e licenza. **F6** Corciano solo pioggia. **F7** origini Meteostat `ghcnh` e `dwd_poi` ammesse solo se concordano con i METAR; la pioggia `dwd_poi` MAI (segna sempre 0,0).
+- **B1-B6** (24 dic, [piano del passo 5](https://claude.ai/artifact/Kez3s5PUdAUjnXw3drGXab)): **B1** 2025 aperto (`open_until = 2026-01-01`), 2026 chiuso. **B2** prova pilota su Perugia, poi tutte le località; niente si adotta sulla sola Perugia. **B3** regressione su ultimi 45 giorni più ±45 giorni dell'anno prima. **B4** memoria scelta nei mesi dispari, conferma nei mesi pari. **B5** un metodo per parametro, uguale per tutti i modelli. **B6** cambi bruschi solo segnalati (CUSUM). Dettagli dell'implementazione: anticipi 1-7 (il giorno 0 dello storico spesso non era ancora pubblicato all'ora prevista); ogni previsione usa l'ultimo stato delle 08 UTC non successivo alla sua pubblicazione; 10.000 ricampionamenti.
 - **A1** gira sul PC Windows di Michele. **A2** questo repository privato. **A3** Python 3.12 + uv. **A4** Utilità di pianificazione di Windows. **A5** richieste HTTP dirette (requests). **A6** backup su disco esterno. **A7** primi passi solo su Perugia.
 
 ## Ordine di sviluppo (Fase 4)
@@ -48,7 +49,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 2. ✅ Previsioni Open-Meteo: 11 modelli a Perugia 2024-2026 (incluso `ecmwf_ifs025`), più Ponte Felcino per la pioggia.
 3. ✅ Osservazioni, controllo qualità, coppie e metriche per modello a Perugia sul 2024. Chiuso il 23 dicembre come ACCEPTABLE (F1).
 4. ⏳ Tutte le 10 località; stazione regionale per Corciano. In corso dal 23 dicembre.
-5. Correzione del bias e primo backtesting sul 2025.
+5. ⏳ Correzione del bias e primo backtesting sul 2025: codice pronto (`meteo backtest`), prova pilota su Perugia da eseguire sul PC.
 6. Pesi dinamici e confronto con i pesi uguali.
 7. Calibrazione e incertezza.
 8. Test finale 2026 a metodo congelato.
@@ -94,6 +95,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 2. Dopo `import-history`: rieseguire `import-observations` (rilegge i file con le origini F7) e `qc`.
 3. Pioggia di Milano, Bolzano, Bologna, Roma e Bari: codice pronto (`import-rain`, accumuli 6 e 24 ore), da eseguire sul PC con `import-history` per i cinque nuovi punti.
 4. `verify` sul 2024 per tutti i siti e rapporto del passo 4.
+5. Prova pilota del passo 5, in sola lettura e possibile anche durante `import-history`: `uv run meteo backtest --site perugia`. Rapporto in `reports/bias-perugia-20250101-20260101.md`.
 
 ## Come si lavora (pratica)
 

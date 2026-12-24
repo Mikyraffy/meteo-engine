@@ -95,19 +95,24 @@ def derive_observations(obs: pd.DataFrame, elevation_m: float) -> pd.DataFrame:
     """
     obs = obs[obs["variable"] != "relative_humidity_2m"]
     keys = ["source", "valid_time"]
+    timed = "available_time" in obs.columns
 
     def series(variable: str, cols: list[str]) -> pd.DataFrame:
-        part = obs.loc[obs["variable"] == variable, keys + cols]
+        part = obs.loc[obs["variable"] == variable, keys + cols + (["available_time"] if timed else [])]
         return part.drop_duplicates(subset=keys, keep="last").rename(columns={"value": variable})
+
+    def available(merged: pd.DataFrame) -> dict:
+        """La grandezza derivata si conosce quando si conoscono entrambe le misure."""
+        return {"available_time": merged[["available_time_x", "available_time_y"]].max(axis=1)} if timed else {}
 
     t = series("temperature_2m", ["value"])
     td = t.merge(series("dew_point_2m", ["value"]), on=keys)
     rh = td[keys].assign(variable="relative_humidity_2m", unit="%",
-                         value=relative_humidity(td["temperature_2m"], td["dew_point_2m"]))
+                         value=relative_humidity(td["temperature_2m"], td["dew_point_2m"]), **available(td))
     q = t.merge(series("pressure_qnh", ["value", "origin"]), on=keys)
     qnh = q["pressure_qnh"] + np.where(q["origin"] == "metar", METAR_QNH_TRUNCATION_HPA, 0.0)
     msl = q[keys].assign(variable="pressure_msl", unit="hPa",
-                         value=msl_from_qnh(qnh, q["temperature_2m"], elevation_m))
+                         value=msl_from_qnh(qnh, q["temperature_2m"], elevation_m), **available(q))
     return pd.concat([obs] + [d for d in (rh, msl) if len(d)], ignore_index=True)
 
 
@@ -134,7 +139,8 @@ def hourly_observations(obs: pd.DataFrame, rules: dict) -> pd.DataFrame:
     """Un valore per ora e variabile: Meteostat; dove manca, il METAR che Meteostat usa per quell'ora."""
     xs = rules["cross_source"]
     hourly = obs[(obs["source"] == xs["hourly_source"]) & obs["variable"].isin(HOURLY_VARIABLES)]
-    hourly = hourly[["valid_time", "variable", "value"]].assign(obs_source=xs["hourly_source"])
+    timed = ["available_time"] if "available_time" in obs.columns else []
+    hourly = hourly[["valid_time", "variable", "value", *timed]].assign(obs_source=xs["hourly_source"])
     metar = obs[(obs["source"] == xs["metar_source"]) & obs["variable"].isin(HOURLY_VARIABLES)]
     parts = [hourly]
     # Ordine di preferenza: H:20, poi (H-1):50 (coerente con il controllo qualità).
@@ -142,6 +148,7 @@ def hourly_observations(obs: pd.DataFrame, rules: dict) -> pd.DataFrame:
         m = metar[metar["valid_time"].dt.minute == minute]
         hour = m["valid_time"].dt.floor("h") + (pd.Timedelta(hours=1) if minute >= 30 else pd.Timedelta(0))
         parts.append(pd.DataFrame({"valid_time": hour, "variable": m["variable"], "value": m["value"],
+                                   **{c: m[c] for c in timed},
                                    "obs_source": f"{xs['metar_source']}:{minute:02d}"}))
     allobs = pd.concat(parts, ignore_index=True)
     return allobs.drop_duplicates(subset=["valid_time", "variable"], keep="first")
