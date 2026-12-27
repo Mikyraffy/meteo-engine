@@ -67,6 +67,7 @@ class Config:
     backtest: dict = field(default_factory=dict)
     weights: dict = field(default_factory=dict)
     intervals: dict = field(default_factory=dict)
+    archive: dict = field(default_factory=dict)
     hash: str = ""
 
     def model(self, model_id: str) -> Model:
@@ -167,6 +168,13 @@ def load_config(root: Path | str) -> Config:
         if not points or points - location_ids:
             raise ConfigError(f"Sito di verifica non valido: {site}")
 
+    archive = dict(settings.get("archive", {}))
+    if archive:
+        model_ids = {m.id for m in models}
+        wrong = (set(archive["metadata"]) ^ model_ids) | (set(archive["fallback_models"]) - model_ids)
+        if wrong:
+            raise ConfigError(f"Archivio: modelli sconosciuti o senza metadati: {sorted(wrong)}")
+
     return Config(
         root=root,
         data_dir=root / settings["storage"]["data_dir"],
@@ -183,5 +191,6 @@ def load_config(root: Path | str) -> Config:
         backtest=dict(settings.get("backtest", {})),
         weights=dict(settings.get("weights", {})),
         intervals=dict(settings.get("intervals", {})),
+        archive=archive,
         hash=config_hash(config_dir),
     )

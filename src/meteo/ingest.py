@@ -43,6 +43,10 @@ class DownloadFailed(RuntimeError):
     """La fonte non ha risposto correttamente dopo tutti i tentativi."""
 
 
+class SourceUnreachable(DownloadFailed):
+    """La fonte non risponde (rete o server): inutile insistere con altre richieste."""
+
+
 # --------------------------------------------------------------------- quota
 @dataclass
 class CallBudget:
@@ -107,8 +111,8 @@ class Downloader:
     wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     retry_waits: tuple[float, ...] = RETRY_WAITS_SECONDS
 
-    def _log(self, row: dict) -> None:
-        frame = pd.DataFrame([row])
+    def _log(self, *rows: dict) -> None:
+        frame = pd.DataFrame(rows)
         for col in ("started_at", "finished_at"):
             frame[col] = pd.to_datetime(frame[col], utc=True)
         frame["http_status"] = frame["http_status"].astype("Int32")
@@ -155,13 +159,25 @@ class Downloader:
             return payload, download_id, finished
 
         self._log_failure(download_id, request, started, None, last_error)
-        raise DownloadFailed(f"Fonte non raggiungibile dopo {len(self.retry_waits) + 1} tentativi: {last_error}")
+        raise SourceUnreachable(f"Fonte non raggiungibile dopo {len(self.retry_waits) + 1} tentativi: {last_error}")
 
     def complete(self, status: str, rows: int, message: str = "") -> None:
         """Chiude il download in corso nel log, dopo la normalizzazione."""
         download_id, request, started, finished, http, sha, raw_path = self._pending
         self._log_row(download_id, request, started, finished, status, http, rows, sha, raw_path, message)
         self._pending = None
+
+    def hold(self) -> tuple:
+        """Mette da parte il download in corso: si registra poi con ``complete_many``."""
+        pending, self._pending = self._pending, None
+        return pending
+
+    def complete_many(self, held: list[tuple], status: str, rows: list[int], message: str = "") -> None:
+        """Registra insieme più download, con un solo file di log."""
+        if held:
+            self._log(*(self._row(download_id, request, started, finished, status, http, n, sha, raw_path, message)
+                        for (download_id, request, started, finished, http, sha, raw_path), n
+                        in zip(held, rows, strict=True)))
 
     def _save_raw(self, download_id: str, body: bytes, when: datetime) -> tuple[str, str]:
         folder = self.raw_dir / "open_meteo" / when.strftime("%Y-%m-%d")
@@ -173,8 +189,12 @@ class Downloader:
     def _log_failure(self, download_id, request, started, http, message) -> None:
         self._log_row(download_id, request, started, self.wall_clock(), "error", http, 0, "", "", message)
 
-    def _log_row(self, download_id, request, started, finished, status, http, rows, sha, raw_path, message):
-        self._log({
+    def _log_row(self, *fields) -> None:
+        self._log(self._row(*fields))
+
+    @staticmethod
+    def _row(download_id, request, started, finished, status, http, rows, sha, raw_path, message) -> dict:
+        return {
             "download_id": download_id,
             "source": request.source,
             "request_hash": request_hash(request),
@@ -187,7 +207,7 @@ class Downloader:
             "raw_sha256": sha,
             "raw_path": raw_path,
             "message": message,
-        })
+        }
 
 
 # --------------------------------------------------------------- operations
@@ -262,22 +282,6 @@ def import_history(config: Config, store: Store, clock: Clock, downloader: Downl
                     summary.stopped_for_quota = True
                     summary.messages.append(str(exc))
                     return summary
-    return summary
-
-
-def update_forecasts(config: Config, store: Store, clock: Clock, downloader: Downloader) -> IngestSummary:
-    """Scarica l'ultima corsa di ogni modello per le località attive."""
-    summary = IngestSummary()
-    for loc in config.active_locations:
-        variables = config.variables_for(loc)
-        for model in config.models:
-            request = om.forecast_request(loc, model, variables)
-            try:
-                _ingest_one(downloader, store, request, model, variables, summary)
-            except QuotaExhausted as exc:
-                summary.stopped_for_quota = True
-                summary.messages.append(str(exc))
-                return summary
     return summary
 
 

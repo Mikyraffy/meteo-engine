@@ -239,3 +239,48 @@ metar_minutes = [20, 50]
 [qc.cross_source.limits]
 temperature_2m = 2.0
 wind_speed_10m = 3.0
+
+[archive]
+# Archivio quotidiano delle previsioni (Q1-Q9, approvato da Michele il 2026-12-27).
+# Prima corsa da archiviare: quelle precedenti non si cercano.
+start = "2026-12-28"
+# Corse archiviate, ore UTC (Q3).
+run_hours = [0, 12]
+forecast_days = 8
+# Dopo la pubblicazione i server di Open-Meteo impiegano qualche minuto ad allinearsi.
+settle_minutes = 10
+# Una corsa rifiutata dalla fonte si richiede ancora per questi giorni, poi resta un buco.
+give_up_days = 7
+# Modelli senza archivio delle singole corse: si usa l'ultima corsa disponibile (Q2).
+fallback_models = []
+# Promemoria del backup (Q7).
+backup_reminder_days = 7
+
+# File di Open-Meteo con l'ora vera di pubblicazione (Q4). Con più file vale il più tardivo.
+[archive.metadata]
+ecmwf_ifs = ["ecmwf_ifs"]
+ecmwf_ifs025 = ["ecmwf_ifs025"]
+ecmwf_aifs = ["ecmwf_aifs025_single"]
+gfs = ["ncep_gfs013", "ncep_gfs025"]
+icon_global = ["dwd_icon"]
+icon_eu = ["dwd_icon_eu"]
+icon_2i = ["italia_meteo_arpae_icon_2i"]
+# La griglia di GEM è cambiata a fine maggio 2026: il vecchio file è fermo.
+gem = ["cmc_gem_gdps_15km"]
+arpege = ["meteofrance_arpege_europe"]
+arome = ["meteofrance_arome_france0025", "meteofrance_arome_france_hd"]
+ukmo = ["ukmo_global_deterministic_10km"]
+
+# Ensemble ufficiale ECMWF (Q5): media e dispersione, più i membri per la sola pioggia.
+[archive.ensemble]
+id = "ecmwf_ifs025_ens"
+run_hours = [0]
+run_interval_hours = 6
+publication_delay_hours = 9
+mean_model = "ecmwf_ifs025_ensemble_mean"
+members_model = "ecmwf_ifs025_ensemble"
+members = 51
+member_variables = ["precipitation"]
+# La dispersione di una direzione non ha un significato semplice: solo la media.
+spread_excluded = ["wind_direction_10m"]
+metadata = ["ecmwf_ifs025_ensemble", "ecmwf_ifs025_ensemble_mean"]

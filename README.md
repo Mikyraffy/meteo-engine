@@ -20,7 +20,9 @@ uv sync
 uv run pytest        # tutti i test
 uv run meteo check   # controlla configurazione e archivio
 uv run meteo import-history --start 2024-01-01   # storico Previous Runs (riprende se interrotto)
-uv run meteo update  # ultima corsa di ogni modello
+uv run meteo update  # archivia le corse mancanti di modelli ed ensemble
+uv run meteo archive # rapporto dell'archivio: corse mancanti e ultimo backup
+uv run meteo backup --to E:\meteo-backup   # copia sul disco esterno e controllo delle copie
 uv run meteo report  # rapporto di completezza in reports/
 ```
 
@@ -34,6 +36,7 @@ rilanciarlo il giorno dopo, riprende dai blocchi mancanti.
 config/            località, modelli, impostazioni (TOML)
 src/meteo/         codice del motore
 tests/             test automatici
+scripts/           avvio automatico su Windows
 data/              archivio Parquet (non nel repository, va nel backup)
 ```
 
@@ -58,6 +61,8 @@ data/              archivio Parquet (non nel repository, va nel backup)
 | runs | VERIFIED (test) | non applicabile |
 | sources/open_meteo | ACCEPTABLE: testato su risposte sintetiche, manca il confronto con risposte reali | non applicabile |
 | ingest | VERIFIED (test) | non applicabile |
+| archive | ACCEPTABLE: test su risposte sintetiche, manca la prova con le API reali | non applicabile |
+| backup | VERIFIED (test) | non applicabile |
 | report (completezza) | VERIFIED (test) | non applicabile |
 
 L'ora di emissione delle previsioni storiche è ricostruita dalla cadenza

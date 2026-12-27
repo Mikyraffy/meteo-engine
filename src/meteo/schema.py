@@ -92,6 +92,44 @@ FORECASTS = TableSchema(
     version_order=("available_time", "ingested_at"),
 )
 
+# Archivio quotidiano (Q1-Q9): singole corse con ora di emissione esatta ed
+# ensemble. Tabella separata da ``forecasts``: le prove sullo storico non devono
+# vedere due volte la stessa previsione.
+FORECAST_RUNS = TableSchema(
+    name="forecast_runs",
+    layer="clean",
+    columns=pa.schema(
+        [
+            *FORECASTS.columns,
+            # "" per i modelli singoli; "mean", "spread" o "00".."50" per l'ensemble.
+            ("member", pa.string()),
+            # Vero se l'ora di pubblicazione è stata letta dalla fonte, falso se stimata.
+            ("available_exact", pa.bool_()),
+        ]
+    ),
+    key=(*FORECASTS.key, "member"),
+    available_column="available_time",
+    partition=("model_id",),
+    derived_partitions=(("month", "month:issue_time"),),
+    version_order=("available_time", "ingested_at"),
+)
+
+RUN_AVAILABILITY = TableSchema(
+    name="run_availability",
+    layer="meta",
+    columns=pa.schema(
+        [
+            ("model_id", pa.string()),
+            ("issue_time", TS),
+            ("published_time", TS),  # ora dichiarata da Open-Meteo
+            ("observed_at", TS),  # quando l'abbiamo letta
+        ]
+    ),
+    key=("model_id", "issue_time"),
+    available_column="observed_at",
+    version_order=("observed_at",),
+)
+
 OBSERVATIONS = TableSchema(
     name="observations",
     layer="clean",
@@ -143,6 +181,7 @@ RUNS = TableSchema(
     version_order=("recorded_at",),
 )
 
-TABLES: dict[str, TableSchema] = {t.name: t for t in (DOWNLOAD_LOG, FORECASTS, OBSERVATIONS, RUNS)}
+TABLES: dict[str, TableSchema] = {t.name: t for t in (DOWNLOAD_LOG, FORECASTS, FORECAST_RUNS, RUN_AVAILABILITY,
+                                                  OBSERVATIONS, RUNS)}
 
 ALLOWED_QC_FLAGS = {"valid", "suspect", "invalid", "unchecked"}

@@ -2,8 +2,7 @@
 
 Comandi disponibili: ``check``, ``import-history``, ``import-observations``,
 ``import-rain``, ``import-metar``, ``qc``, ``verify``, ``backtest``, ``weights``,
-``intervals``, ``update``,
-``report``.
+``intervals``, ``update``, ``archive``, ``issue-check``, ``backup``, ``report``.
 """
 
 from __future__ import annotations
@@ -13,8 +12,10 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .archive import import_sample, issue_time_check, render_archive, render_issue_check, update_archive
 from .backtest import backtest
 from .backtest import render_markdown as render_backtest
+from .backup import ArchiveBusy, BackupError, backup, exclusive, last_backup
 from .clock import Clock
 from .composite import render_markdown as render_weights
 from .composite import run as run_weights
@@ -22,7 +23,7 @@ from .config import ConfigError, load_config
 from datetime import UTC, date, datetime
 
 from .ingest import (CallBudget, Downloader, FileFetcher, import_history, import_metar, import_observations,
-                     import_rain_networks, import_regional_rain, update_forecasts)
+                     import_rain_networks, import_regional_rain)
 from .intervals import render_markdown as render_intervals
 from .intervals import run as run_intervals
 from .qc import run_qc
@@ -74,7 +75,7 @@ def cmd_import_history(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
     clock = Clock.live()
-    with RunRegistry(store, config).run("import", clock):
+    with exclusive(config.data_dir), RunRegistry(store, config).run("import", clock):
         summary = import_history(
             config, store, clock, _downloader(config, store),
             start=date.fromisoformat(args.start), end=date.fromisoformat(args.end),
@@ -88,7 +89,7 @@ def cmd_import_observations(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
     clock = Clock.live()
-    with RunRegistry(store, config).run("import", clock):
+    with exclusive(config.data_dir), RunRegistry(store, config).run("import", clock):
         s = import_observations(
             config, store, clock, FileFetcher(store=store, raw_dir=config.data_dir / "raw"),
             start_year=args.start_year, location_ids=args.location or None,
@@ -111,7 +112,7 @@ def _run_obs_import(args, func, **kwargs) -> int:
     clock = Clock.live()
     fetcher = FileFetcher(store=store, raw_dir=config.data_dir / "raw")
     fetcher.session.headers["User-Agent"] = f"meteo-engine/{__version__} (uso personale non commerciale)"
-    with RunRegistry(store, config).run("import", clock):
+    with exclusive(config.data_dir), RunRegistry(store, config).run("import", clock):
         s = func(config, store, clock, fetcher, **kwargs)
     print(f"File scaricati: {s.files_downloaded}, già aggiornati: {s.files_skipped_cached}, "
           f"senza dati: {s.files_missing}")
@@ -242,10 +243,64 @@ def cmd_update(args) -> int:
     config = load_config(_project_root(args.root))
     store = Store(config.data_dir)
     clock = Clock.live()
-    with RunRegistry(store, config).run("live", clock):
-        summary = update_forecasts(config, store, clock, _downloader(config, store))
+    # Attese brevi: se la fonte non risponde si riprova al giro successivo.
+    downloader = _downloader(config, store)
+    downloader.retry_waits = (30, 60)
+    print(f"Archivio quotidiano, {clock.now:%Y-%m-%d %H:%M} UTC")
+    with exclusive(config.data_dir), RunRegistry(store, config).run("live", clock):
+        summary = update_archive(config, store, clock, downloader)
     _print_summary(summary)
-    return 3 if summary.stopped_for_quota else 0
+    _write_archive_report(config, store)
+    return 3 if summary.stopped_for_quota else 1 if summary.failed or summary.quarantined else 0
+
+
+def _write_archive_report(config, store) -> None:
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    path = out_dir / "archivio.md"
+    path.write_text(render_archive(config, store, Clock.live(), last_backup(config.data_dir)), encoding="utf-8")
+    print(f"Rapporto scritto: {path}")
+
+
+def cmd_archive(args) -> int:
+    config = load_config(_project_root(args.root))
+    _write_archive_report(config, Store(config.data_dir))
+    return 0
+
+
+def cmd_issue_check(args) -> int:
+    config = load_config(_project_root(args.root))
+    store = Store(config.data_dir)
+    clock = Clock.live()
+    start = datetime.fromisoformat(args.start).replace(tzinfo=UTC)
+    end = datetime.fromisoformat(args.end).replace(tzinfo=UTC)
+    with exclusive(config.data_dir), RunRegistry(store, config).run("import", clock):
+        summary = import_sample(config, store, clock, _downloader(config, store), args.location, start, end)
+    _print_summary(summary)
+    if summary.stopped_for_quota:
+        return 3
+    # Istante nuovo: le corse appena scaricate devono essere visibili.
+    table = issue_time_check(config, store, Clock.live(), args.location, start, end)
+    out_dir = config.root / "reports"
+    out_dir.mkdir(exist_ok=True)
+    path = out_dir / f"emissioni-{args.location}-{start:%Y%m%d}-{end:%Y%m%d}.md"
+    path.write_text(render_issue_check(table, args.location, start, end), encoding="utf-8")
+    print(f"Rapporto scritto: {path}")
+    return 0
+
+
+def cmd_backup(args) -> int:
+    config = load_config(_project_root(args.root))
+    try:
+        with exclusive(config.data_dir):
+            s = backup(config.data_dir, Path(args.to), datetime.now(UTC), check_all=args.check_all)
+    except BackupError as exc:
+        print(f"Backup non riuscito: {exc}", file=sys.stderr)
+        return 1
+    print(f"File copiati e verificati: {s.copied} ({s.bytes_copied / 1e6:.0f} MB), già presenti: {s.already_there}")
+    for name in s.different[:20]:
+        print(f"  - DIVERSO dall'originale, non toccato: {name}")
+    return 1 if s.different else 0
 
 
 def cmd_report(args) -> int:
@@ -316,7 +371,19 @@ def main(argv: list[str] | None = None) -> int:
     itv.add_argument("--site", action="append", required=True, help="Sito di verifica (ripetibile)")
     itv.set_defaults(func=cmd_intervals)
 
-    sub.add_parser("update", help="Scarica l'ultima corsa dei modelli").set_defaults(func=cmd_update)
+    sub.add_parser("update", help="Archivia le corse mancanti di modelli ed ensemble").set_defaults(func=cmd_update)
+    sub.add_parser("archive", help="Rapporto dell'archivio quotidiano").set_defaults(func=cmd_archive)
+
+    iss = sub.add_parser("issue-check", help="Controlla le ore di emissione stimate su un campione (Q8)")
+    iss.add_argument("--location", default="perugia")
+    iss.add_argument("--start", default="2026-11-15")
+    iss.add_argument("--end", default="2026-12-15", help="Esclusa")
+    iss.set_defaults(func=cmd_issue_check)
+
+    bak = sub.add_parser("backup", help="Copia l'archivio su un disco esterno e controlla le copie")
+    bak.add_argument("--to", required=True, help="Cartella del backup, per esempio E:\\meteo-backup")
+    bak.add_argument("--check-all", action="store_true", help="Rilegge anche i file già copiati")
+    bak.set_defaults(func=cmd_backup)
 
     rep = sub.add_parser("report", help="Rapporto di completezza delle previsioni")
     rep.add_argument("--location")
@@ -327,6 +394,9 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Errore di configurazione: {exc}", file=sys.stderr)
         return 2
+    except ArchiveBusy as exc:
+        print(exc, file=sys.stderr)
+        return 5
 
 
 if __name__ == "__main__":

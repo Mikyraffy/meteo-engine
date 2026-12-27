@@ -43,6 +43,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 - **B1-B6** (24 dic, [piano del passo 5](https://claude.ai/artifact/Kez3s5PUdAUjnXw3drGXab)): **B1** 2025 aperto (`open_until = 2026-01-01`), 2026 chiuso. **B2** prova pilota su Perugia, poi tutte le località; niente si adotta sulla sola Perugia. **B3** regressione su ultimi 45 giorni più ±45 giorni dell'anno prima. **B4** memoria scelta nei mesi dispari, conferma nei mesi pari. **B5** un metodo per parametro, uguale per tutti i modelli. **B6** cambi bruschi solo segnalati (CUSUM). Dettagli dell'implementazione: anticipi 1-7 (il giorno 0 dello storico spesso non era ancora pubblicato all'ora prevista); ogni previsione usa l'ultimo stato delle 08 UTC non successivo alla sua pubblicazione; 10.000 ricampionamenti.
 - **P1-P8** (24 dic, [piano del passo 6](https://claude.ai/artifact/X9wW32QmJWTX7uLMLkiTSz)): **P1** un modello ha un peso dopo 180 giorni verificati a quell'anticipo (cambia i 2 anni di D5). **P2** prudenza calcolata sui giorni utili della memoria di 90 giorni. **P3** livelli: grandezza e anticipo, poi località; stagione rimandata. **P4** tetto di famiglia = 1,5 volte la quota col solo modello migliore. **P5** riferimento: media semplice degli stessi modelli corretti. **P6** pioggia: solo evento >= 1 mm in 24 ore; quantità al passo 7. **P7** cambi bruschi: ogni modello contro gli altri, medie settimanali, soglia tarata sul 2024 (sostituisce la prima versione CUSUM). **P8** prova pilota su Perugia, poi tutte le località. La correzione usata (`[weights.correction]`) è provvisoria fino alla prova del passo 5 su tutte le località.
 - **C1-C11** (24 dic, [piano del passo 7](https://claude.ai/artifact/Rxqa3gsNFn6QSbJKk4v4c8)): **C1** si parte dalla media semplice dei modelli corretti finché i pesi non superano la prova su tutte le località. **C2** finestre 90 e 365 giorni, scelta nei mesi dispari. **C3** quattro fasce di 6 ore. **C4** SciPy aggiunto. **C5** pioggia sulle 24 ore (0,1/1/5/10 mm), poi le 6 ore. **C6** 5 e 10 mm: stima comune a tutte le località, almeno 20 eventi. **C7** quantità di pioggia dopo. **C8** confini dei livelli dai mesi dispari 2025, controllati sui pari, poi fissi per il 2026. **C9** solo i declassamenti che corrispondono a errori più grandi. **C10** n0 = 10 aggiunto ai pesi. **C11** avvisi di cambio brusco tolti (sostituisce B6 e P7). Dettagli: coefficienti ristimati ogni settimana; riferimenti CRPS = ampiezza fissa e disaccordo grezzo.
+- **Q1-Q9** (27 dic, [piano dell'archivio quotidiano](https://claude.ai/artifact/Mr32P6Wcao8bhVBqginfg2)): anticipati dal passo 9 solo archivio e backup. **Q1** solo archivio e backup. **Q2** Single Runs API con emissione esatta, Forecast API come riserva. **Q3** corse 00 e 12 UTC. **Q4** ora vera di pubblicazione letta a ogni avvio. **Q5** ensemble ECMWF: media e dispersione, 51 membri solo per la pioggia, corsa 00. **Q6** avvio di Windows ogni 3 ore, con recupero. **Q7** backup lanciato da Michele una volta a settimana. **Q8** controllo delle emissioni stimate su Perugia, 30 giorni. **Q9** si attiva solo a `import-history` finito.
 - **A1** gira sul PC Windows di Michele. **A2** questo repository privato. **A3** Python 3.12 + uv. **A4** Utilità di pianificazione di Windows. **A5** richieste HTTP dirette (requests). **A6** backup su disco esterno. **A7** primi passi solo su Perugia.
 
 ## Ordine di sviluppo (Fase 4)
@@ -55,7 +56,7 @@ Aggiornato al 23 dicembre 2026. Da leggere per primo in una nuova chat.
 6. ⏳ Pesi dinamici e confronto con i pesi uguali: codice pronto (`meteo weights`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
 7. ⏳ Calibrazione e incertezza: codice pronto (`meteo intervals`), prova pilota su Perugia fatta il 24 dicembre; manca la prova su tutte le località.
 8. Test finale 2026 a metodo congelato.
-9. Esercizio quotidiano: scheduler, archivio proprio, backup.
+9. ⏳ Esercizio quotidiano: archivio proprio e backup anticipati (codice pronto, da provare sul PC); previsione quotidiana e rapporto settimanale dopo il passo 8.
 10. API, poi dashboard.
 
 ## Stato al 21 dicembre 2026
@@ -143,13 +144,22 @@ Commit 5393985, scelte nei mesi dispari, risultati nei mesi pari, centro = media
 - Declassamento per modelli in disaccordo: provato per temperatura e vento, non per rugiada, pressione e pioggia. "Mancano modelli" non è mai scattato: non valutabile.
 - Pesi ripetuti con n0 = 10: scelto ovunque tranne la pioggia (120), guadagno su 30 quasi nullo; stessi 12 casi su 49. La temperatura sull'insieme degli anticipi passa da p 0,026 a p 0,056: non dimostrato.
 
+## Archivio quotidiano (27 dicembre 2026)
+
+- Comandi: `meteo update` (corse mancanti), `meteo archive` (rapporto), `meteo issue-check` (Q8), `meteo backup --to <cartella>`. Avvio automatico: `scripts/attiva-archivio.ps1`, da lanciare una volta.
+- Tabella separata `forecast_runs`: le prove sullo storico leggono solo `forecasts` e non vedono doppioni. Ore di pubblicazione in `run_availability`.
+- Un solo download alla volta (blocco in `data/state/download.lock`, codice di uscita 5 se occupato). L'import avviato con un commit precedente a questo NON conosce il blocco.
+- Mai provato con le vere API delle singole corse e dell'ensemble: dal cloud il limite condiviso è esaurito. Nomi delle variabili di dispersione e disponibilità di ogni modello da confermare sul PC; i modelli senza singole corse vanno in `fallback_models`.
+- Prima lettura dei ritardi di pubblicazione (27 dic, UNA sola corsa per modello), ore reali contro stima: ICON 6,7 contro 4; GFS 6,8 contro 5; UKMO 7,2 contro 6; AROME 4,0 contro 3; GEM 5,9 contro 5; ICON-2I 2,0 contro 5; ARPEGE 4,0 contro 5; ICON-EU 3,0 contro 4; ECMWF 6,6-7,1 contro 7; AIFS 5,6 contro 7. Le stime in `models.toml` NON sono state cambiate: servono più letture e l'ok di Michele.
+
 ## Prossimo passo concreto
 
 1. Sul PC, un import alla volta: `import-observations`, `import-metar`, `qc`, poi `import-history` (circa 5 giorni di limiti Open-Meteo per gli 8 aeroporti e Corciano).
 2. Dopo `import-history`: rieseguire `import-observations` (rilegge i file con le origini F7) e `qc`.
 3. Pioggia di Milano, Bolzano, Bologna, Roma e Bari: codice pronto (`import-rain`, accumuli 6 e 24 ore), da eseguire sul PC con `import-history` per i cinque nuovi punti.
 4. `verify` sul 2024 per tutti i siti e rapporto del passo 4.
-5. Ripetere `meteo backtest` su Perugia dopo la rilettura Meteostat, poi su tutti i siti con osservazioni orarie (`--site` ripetuto), e proporre l'adozione. Poi lo stesso con `meteo weights` (include Corciano per la pioggia) e con `meteo intervals`.
+5. Archivio quotidiano: `meteo update` di prova, `meteo issue-check`, poi `scripts/attiva-archivio.ps1`; primo backup quando c'è il disco.
+6. Ripetere `meteo backtest` su Perugia dopo la rilettura Meteostat, poi su tutti i siti con osservazioni orarie (`--site` ripetuto), e proporre l'adozione. Poi lo stesso con `meteo weights` (include Corciano per la pioggia) e con `meteo intervals`.
 
 ## Come si lavora (pratica)
 

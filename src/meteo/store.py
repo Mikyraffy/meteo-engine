@@ -98,14 +98,14 @@ class Store:
 
     @staticmethod
     def _domain_checks(schema: TableSchema, df: pd.DataFrame) -> None:
-        if schema.name == "forecasts":
+        if schema.name in ("forecasts", "forecast_runs"):
             if (df["available_time"] < df["issue_time"]).any():
-                raise StoreError("forecasts: una previsione non può essere disponibile prima della sua emissione")
+                raise StoreError(f"{schema.name}: una previsione non può essere disponibile prima della sua emissione")
             expected_lead = (df["valid_time"] - df["issue_time"]).dt.total_seconds() / 3600
             if ((expected_lead - df["lead_hours"]).abs() > 1e-6).any():
-                raise StoreError("forecasts: lead_hours non coincide con validità meno emissione")
+                raise StoreError(f"{schema.name}: lead_hours non coincide con validità meno emissione")
             if (df["lead_hours"] < 0).any():
-                raise StoreError("forecasts: anticipo negativo")
+                raise StoreError(f"{schema.name}: anticipo negativo")
         if schema.name == "observations":
             if (df["available_time"] < df["valid_time"]).any():
                 raise StoreError("observations: un'osservazione non può essere disponibile prima di essere misurata")
@@ -134,9 +134,9 @@ class Store:
                 raise StoreError(
                     f"{schema.name}: righe duplicate nello stesso blocco per chiave e versione {dup[:-1]}"
                 )
-            files = self._files(schema)
+            files = self._candidate_files(schema, df)
             if files:
-                existing = self._scan(schema)
+                existing = self._scan(schema, files)
                 cond = " AND ".join(f"i.{_quote(c)} IS NOT DISTINCT FROM e.{_quote(c)}" for c in identity)
                 arrow = con.sql(
                     f"SELECT i.* FROM incoming i WHERE NOT EXISTS "
@@ -151,6 +151,32 @@ class Store:
             return WriteResult(table, received, 0, skipped, ())
         written = self._write_partitions(schema, arrow)
         return WriteResult(table, received, arrow.num_rows, skipped, tuple(written))
+
+    @staticmethod
+    def _partition_columns(schema: TableSchema, df: pd.DataFrame) -> pd.DataFrame:
+        """Valori di partizione delle righe, con i nomi usati nelle cartelle."""
+        parts = {col: df[col].astype(str) for col in schema.partition}
+        for name, rule in schema.derived_partitions:
+            kind, source = rule.split(":")
+            parts[name] = df[source].dt.strftime("%Y" if kind == "year" else "%Y-%m")
+        return pd.DataFrame(parts)
+
+    def _candidate_files(self, schema: TableSchema, df: pd.DataFrame) -> list[Path]:
+        """File che possono contenere le stesse chiavi delle righe in arrivo.
+
+        Se la partizione dipende solo dalla chiave basta guardare nelle stesse
+        cartelle; altrimenti si guardano tutti i file.
+        """
+        sources = {*schema.partition, *(rule.split(":")[1] for _, rule in schema.derived_partitions)}
+        if not sources or not sources <= set(schema.key):
+            return self._files(schema)
+        root = self.table_dir(schema)
+        files: list[Path] = []
+        parts = self._partition_columns(schema, df).drop_duplicates()
+        for values in parts.itertuples(index=False):
+            folder = root.joinpath(*(f"{col}={val}" for col, val in zip(parts.columns, values)))
+            files += sorted(folder.glob("*.parquet"))
+        return files
 
     def _write_partitions(self, schema: TableSchema, arrow: pa.Table) -> list[Path]:
         df = arrow.to_pandas()
@@ -182,11 +208,12 @@ class Store:
         return paths
 
     # ------------------------------------------------------------------- read
-    def _scan(self, schema: TableSchema) -> str:
-        pattern = str(self.table_dir(schema) / "**" / "*.parquet").replace("'", "''")
+    def _scan(self, schema: TableSchema, files: list[Path] | None = None) -> str:
+        paths = files or [self.table_dir(schema) / "**" / "*.parquet"]
+        source = "[" + ", ".join("'" + str(p).replace("'", "''") + "'" for p in paths) + "]"
         cols = ", ".join(_quote(c) for c in schema.column_names)
         return (
-            f"(SELECT {cols} FROM read_parquet('{pattern}', hive_partitioning = false, "
+            f"(SELECT {cols} FROM read_parquet({source}, hive_partitioning = false, "
             f"union_by_name = true))"
         )
 
