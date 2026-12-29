@@ -34,8 +34,10 @@ class Response:
 class Source:
     """Finta Open-Meteo: metadati, singole corse ed ensemble. Il valore dipende dalla corsa."""
 
-    def __init__(self, meta=None, refuse=(), down=False, null_runs=()):
+    def __init__(self, meta=None, refuse=(), down=False, null_runs=(), outside=(), null_at=()):
         self.meta, self.refuse, self.down, self.null_runs = meta or {}, set(refuse), down, set(null_runs)
+        # Coppie (modello, latitudine), arrotondate come nelle richieste.
+        self.outside, self.null_at = ({(m, f"{lat:.4f}") for m, lat in x} for x in (outside, null_at))
         self.calls = []
 
     def get(self, url, params, timeout):
@@ -51,6 +53,9 @@ class Source:
         self.calls.append((url, dict(params)))
         if params["models"] in self.refuse:
             return Response({"error": True, "reason": "run not available"}, 400)
+        place = (params["models"], params["latitude"])
+        if place in self.outside:
+            return Response({"error": True, "reason": "No data is available for this location"}, 400)
         run = datetime.fromisoformat(params.get("run", "2026-12-28T00:00")).replace(tzinfo=UTC)
         hours = 24 * int(params["forecast_days"])
         base = 10 + run.day / 10 + run.hour / 100
@@ -63,7 +68,7 @@ class Source:
                 names += [f"{name}_member{m:02d}" for m in range(1, 51)]
             for n in names:
                 units[n] = "K" if n == "temperature_2m_spread" else unit
-                hourly[n] = [None if run in self.null_runs else base] * hours
+                hourly[n] = [None if run in self.null_runs or place in self.null_at else base] * hours
         return Response({"hourly": hourly, "hourly_units": units})
 
 
@@ -188,6 +193,45 @@ def test_corsa_rifiutata_resta_un_buco_dopo_alcuni_giorni(small, store):
     assert "2026-12-28T00:00" not in asked and "2027-01-05T00:00" in asked
     text = render_archive(small, store, Clock.at(later), None)
     assert "`gem` 2026-12-28 00 UTC: 0 richieste su 2, rifiutata dalla fonte" in text
+
+
+def test_modello_che_non_copre_una_localita(small, store):
+    """AROME non arriva a Napoli: gli altri punti si salvano e la corsa si chiude."""
+    small = replace(small, models=(small.model("arome"), small.model("gfs")))
+    first = small.active_locations[0]  # anche se il punto scoperto è il primo della lista
+    source = Source(outside={("meteofrance_arome_france", first.latitude)})
+    now = DAY + timedelta(hours=11)
+    s = update(small, store, source, now)
+    assert s.failed == s.quarantined == 0
+    arome = next(x for x in run_states(small, store, Clock.at(now)) if x.stream.id == "arome")
+    assert arome.complete and (arome.saved, arome.uncovered) == (1, 1) and not arome.refused
+    calls = len(source.calls)
+    update(small, store, source, now + timedelta(minutes=30))
+    assert len(source.calls) == calls  # non si richiede più
+    text = render_archive(small, store, Clock.at(now), None)
+    assert "nell'ultima corsa completa: `arome` 1." in text and "Corse mancanti" not in text
+
+
+def test_corsa_senza_alcun_punto_non_e_completa(small, store):
+    small = replace(small, models=(small.model("arome"),))
+    everywhere = {("meteofrance_arome_france", x.latitude) for x in small.active_locations}
+    now = DAY + timedelta(hours=11)
+    update(small, store, Source(outside=everywhere), now)
+    arome = next(x for x in run_states(small, store, Clock.at(now)) if x.stream.id == "arome")
+    assert not arome.complete
+    update(small, store, Source(), now + timedelta(minutes=30))
+    states = run_states(small, store, Clock.at(now + timedelta(minutes=30)))
+    assert all(x.complete for x in states)
+
+
+def test_punto_vuoto_non_ferma_i_successivi(project, store):
+    config = load_config(project)
+    config = replace(config, models=(config.model("gfs"),))
+    second = config.active_locations[1]
+    now = DAY + timedelta(hours=11)
+    s = update(config, store, Source(null_at={("gfs_global", second.latitude)}), now)
+    gfs = next(x for x in run_states(config, store, Clock.at(now)) if x.stream.id == "gfs")
+    assert s.quarantined == 1 and gfs.saved == gfs.points - 1 and not gfs.complete
 
 
 def test_corsa_vuota_non_risulta_salvata(small, store):

@@ -27,6 +27,9 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 
+# Risposta di Open-Meteo quando il dominio del modello non arriva fino al punto.
+NOT_COVERED = "No data is available for this location"
+
 
 @dataclass(frozen=True)
 class Stream:
@@ -49,10 +52,12 @@ class RunState:
     points: int
     saved: int
     refused: bool  # la fonte l'ha rifiutata almeno una volta
+    uncovered: int = 0  # richieste per punti fuori dal dominio del modello
 
     @property
     def complete(self) -> bool:
-        return self.saved == self.points
+        # Se nessun punto ha dati manca la corsa, non la copertura: si richiede ancora.
+        return self.saved > 0 and self.saved + self.uncovered == self.points
 
 
 def streams(config: Config) -> list[Stream]:
@@ -156,11 +161,19 @@ def _hash(stream: Stream, request: om.Request, run: datetime) -> str:
     return _fallback_hash(request, run) if stream.fallback else request_hash(request)
 
 
+def _saved_and_uncovered(store: Store, clock: Clock) -> tuple[set[str], set[str]]:
+    """Richieste riuscite e richieste rifiutate perché il modello non copre il punto."""
+    logdf = store.read("download_log", clock)
+    done = set(logdf.loc[logdf["status"] == "ok", "request_hash"])
+    outside = (logdf["status"] == "error") & logdf["message"].fillna("").str.contains(NOT_COVERED, regex=False)
+    return done, set(logdf.loc[outside, "request_hash"]) - done
+
+
 def run_states(config: Config, store: Store, clock: Clock,
                latest: dict[str, tuple] | None = None) -> list[RunState]:
     """Corse che dovrebbero essere già pubblicate, dalla più recente."""
     logdf = store.read("download_log", clock)
-    done = set(logdf.loc[logdf["status"] == "ok", "request_hash"])
+    done, uncovered = _saved_and_uncovered(store, clock)
     refused = set(logdf.loc[(logdf["status"] == "quarantined") | (
         (logdf["status"] == "error") & logdf["http_status"].between(400, 428)), "request_hash"])
     settle = timedelta(minutes=config.archive["settle_minutes"])
@@ -178,7 +191,8 @@ def run_states(config: Config, store: Store, clock: Clock,
                     continue
                 hashes = [_hash(stream, r, run) for r in run_requests(config, stream, run)]
                 out.append(RunState(stream, run, len(hashes), sum(h in done for h in hashes),
-                                    any(h in refused for h in hashes)))
+                                    any(h in refused - uncovered for h in hashes),
+                                    sum(h in uncovered for h in hashes)))
     return sorted(out, key=lambda s: (s.issue_time, s.stream.id), reverse=True)
 
 
@@ -191,7 +205,12 @@ def _availability(stream: Stream, run: datetime, known: dict, finished: datetime
 
 def _save_run(store: Store, downloader: Downloader, stream: Stream, run: datetime,
               requests_: list[om.Request], done: set[str], known: dict, summary: IngestSummary) -> None:
-    """Scarica una corsa e la scrive in un solo blocco, anche se si interrompe a metà."""
+    """Scarica una corsa e la scrive in un solo blocco, anche se si interrompe a metà.
+
+    Un punto senza dati non ferma gli altri se la corsa esiste, cioè se almeno un
+    punto li ha, oppure se la fonte dice che il modello non copre quel punto.
+    """
+    exists = any(_hash(stream, r, run) in done for r in requests_)
     frames: list[pd.DataFrame] = []
     held: list[tuple] = []
     try:
@@ -204,9 +223,14 @@ def _save_run(store: Store, downloader: Downloader, stream: Stream, run: datetim
             except SourceUnreachable:
                 raise
             except DownloadFailed as exc:
+                if NOT_COVERED in str(exc):
+                    log.info("%s %s: %s non coperta dal modello", stream.id, run, request.location_id)
+                    continue
                 # Corsa non presente alla fonte: inutile chiedere gli altri punti.
                 summary.failed += 1
                 summary.messages.append(f"{stream.id} {run:%Y-%m-%d %H} UTC: {exc}")
+                if exists:
+                    continue
                 return
             summary.requests_done += 1
             available, exact = _availability(stream, run, known, finished)
@@ -219,7 +243,10 @@ def _save_run(store: Store, downloader: Downloader, stream: Stream, run: datetim
                 downloader.complete("quarantined", 0, str(exc))
                 summary.quarantined += 1
                 summary.messages.append(f"{stream.id} {run:%Y-%m-%d %H} UTC: in quarantena: {exc}")
+                if exists:
+                    continue
                 return
+            exists = True
             pending = downloader.hold()
             if stream.fallback:
                 params = request.params | {"run": run.strftime("%Y-%m-%dT%H:%M")}
@@ -239,8 +266,7 @@ def update_archive(config: Config, store: Store, clock: Clock, downloader: Downl
     summary = IngestSummary()
     latest = read_metadata(config, store, clock, downloader.session)
     known = published_times(store, clock)
-    logdf = store.read("download_log", clock)
-    done = set(logdf.loc[logdf["status"] == "ok", "request_hash"])
+    done, uncovered = _saved_and_uncovered(store, clock)
     oldest_retry = clock.now - timedelta(days=config.archive["give_up_days"])
     for state in run_states(config, store, clock, latest):
         if state.complete or (state.refused and state.issue_time < oldest_retry):
@@ -249,7 +275,8 @@ def update_archive(config: Config, store: Store, clock: Clock, downloader: Downl
             continue  # la riserva dà solo l'ultima corsa: quelle vecchie non si recuperano
         try:
             _save_run(store, downloader, state.stream, state.issue_time,
-                      run_requests(config, state.stream, state.issue_time), done, known, summary)
+                      run_requests(config, state.stream, state.issue_time),
+                      done | uncovered if state.saved else done, known, summary)
         except QuotaExhausted as exc:
             summary.stopped_for_quota = True
             summary.messages.append(str(exc))
@@ -280,12 +307,16 @@ def render_archive(config: Config, store: Store, clock: Clock, last_backup: date
     for stream in streams(config):
         mine = [s for s in states if s.stream.id == stream.id]
         complete = [s for s in mine if s.complete]
-        partial = [s for s in mine if 0 < s.saved < s.points]
+        partial = [s for s in mine if s.saved and not s.complete]
         absent = [s for s in mine if s.saved == 0]
         measured = sum((stream.id, s.issue_time) in known for s in complete)
         holes += partial + absent
         lines.append(f"| `{stream.id}` | {len(mine)} | {len(complete)} | {len(partial)} | {len(absent)} "
                      f"| {measured} su {len(complete)} |")
+    outside = {s.stream.id: s.uncovered for s in reversed(states) if s.complete and s.uncovered}
+    if outside:
+        lines += ["", "Richieste per punti fuori dal dominio del modello, nell'ultima corsa completa: "
+                  + ", ".join(f"`{k}` {n}" for k, n in sorted(outside.items())) + "."]
     if holes:
         lines += ["", "## Corse mancanti o incomplete", ""]
         lines += [f"- `{s.stream.id}` {s.issue_time:%Y-%m-%d %H} UTC: {s.saved} richieste su {s.points}"

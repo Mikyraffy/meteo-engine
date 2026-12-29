@@ -150,6 +150,7 @@ Commit 5393985, scelte nei mesi dispari, risultati nei mesi pari, centro = media
 - Tabella separata `forecast_runs`: le prove sullo storico leggono solo `forecasts` e non vedono doppioni. Ore di pubblicazione in `run_availability`.
 - Un solo download alla volta (blocco in `data/state/download.lock`, codice di uscita 5 se occupato). L'import avviato con un commit precedente a questo NON conosce il blocco.
 - Mai provato con le vere API delle singole corse e dell'ensemble: dal cloud il limite condiviso è esaurito. Nomi delle variabili di dispersione e disponibilità di ogni modello da confermare sul PC; i modelli senza singole corse vanno in `fallback_models`.
+- AROME non copre Napoli: Open-Meteo risponde "No data is available for this location" per tutti i 36 mesi, quindi lì i modelli sono 10 (Bari e Palermo da verificare). L'archivio quotidiano segna quel punto come fuori dominio, salva gli altri e chiude la corsa; se nessun punto ha dati, la corsa resta mancante e si richiede.
 - Prima lettura dei ritardi di pubblicazione (27 dic, UNA sola corsa per modello), ore reali contro stima: ICON 6,7 contro 4; GFS 6,8 contro 5; UKMO 7,2 contro 6; AROME 4,0 contro 3; GEM 5,9 contro 5; ICON-2I 2,0 contro 5; ARPEGE 4,0 contro 5; ICON-EU 3,0 contro 4; ECMWF 6,6-7,1 contro 7; AIFS 5,6 contro 7. Le stime in `models.toml` NON sono state cambiate: servono più letture e l'ok di Michele.
 
 ## Prossimo passo concreto
