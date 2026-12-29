@@ -12,6 +12,11 @@ Regola approvata da Michele (20 dic 2026): entrano solo i valori osservati
 statistico MOSMIX del DWD usate da Meteostat per riempire i buchi: vengono
 scartati, come ogni ora successiva ad "adesso".
 
+Decisione F7 (24 dic 2026): ``ghcnh`` e ``dwd_poi`` entrano solo per temperatura,
+umidità, velocità del vento e pressione, dove concordano con i METAR in almeno
+il 98,6% delle ore. Restano escluse per la direzione del vento (accordo minore),
+la pioggia (``dwd_poi`` segna sempre 0,0) e la nuvolosità (non verificabile).
+
 Disponibilità: Meteostat pubblica i dati orari entro circa 24 ore. Per lo
 storico l'istante di disponibilità è quindi STIMATO come ora di validità +
 ``availability_delay_hours`` (settings.toml): serve a non usare in un
@@ -30,9 +35,13 @@ import pandas as pd
 SOURCE = "meteostat"
 URL_TEMPLATE = "https://data.meteostat.net/hourly/{year}/{station}.csv.gz"
 OBSERVED_SOURCES = frozenset({"isd_lite", "metar"})
+# Origini ammesse solo per le colonne in cui concordano con i METAR (F7).
+F7_SOURCES = frozenset({"ghcnh", "dwd_poi"})
+F7_COLUMNS = frozenset({"temp", "rhum", "wspd", "pres"})
 # Versione della lettura: cambia quando cambia il modo di interpretare i file,
-# così gli anni già scaricati vengono riletti (2: pres -> pressure_qnh).
-ADAPTER_VERSION = 2
+# così gli anni già scaricati vengono riletti (2: pres -> pressure_qnh;
+# 3: origini ghcnh e dwd_poi).
+ADAPTER_VERSION = 3
 
 # colonna Meteostat -> (variabile interna, unità interna, fattore)
 VARIABLES = {
@@ -124,7 +133,8 @@ def parse(body: bytes, request: Request, now: datetime, retrieved: datetime, dow
             raise MeteostatFormatError(f"Colonna {src_col} mancante: impossibile distinguere osservato e modellato")
         src = df[src_col].astype("string")
         present = values.notna() & ~future
-        observed = src.isin(OBSERVED_SOURCES).fillna(False)
+        admitted = OBSERVED_SOURCES | F7_SOURCES if col in F7_COLUMNS else OBSERVED_SOURCES
+        observed = src.isin(admitted).fillna(False)
         n_model = int((present & (src == "dwd_mosmix")).sum())
         n_other = int((present & ~observed & (src != "dwd_mosmix").fillna(True)).sum())
         if n_model:

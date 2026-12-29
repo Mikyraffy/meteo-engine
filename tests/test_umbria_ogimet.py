@@ -173,9 +173,9 @@ def test_import_metar_con_pause_e_cache(config, store):
     sleeps = []
     session = FakeSession({"LIRZ": METAR_TXT})
     s = import_metar(config, store, Clock.at(NOW), fetcher(config, store, session, sleeps),
-                     start=date(2026, 10, 1))
+                     start=date(2026, 10, 1), location_ids=["perugia"])
     assert s.files_downloaded == 3 and s.rows_written > 0
     assert sleeps == [20.0, 20.0]  # pausa tra una richiesta e l'altra
     s2 = import_metar(config, store, Clock.at(NOW), fetcher(config, store, session, sleeps),
-                      start=date(2026, 10, 1))
+                      start=date(2026, 10, 1), location_ids=["perugia"])
     assert s2.files_skipped_cached == 2 and s2.files_downloaded == 1  # solo il mese in corso

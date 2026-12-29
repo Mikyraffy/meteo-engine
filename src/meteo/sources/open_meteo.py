@@ -1,9 +1,11 @@
 """Adattatore Open-Meteo: costruzione delle richieste e lettura delle risposte.
 
-Due servizi (Fase 1):
+Servizi usati (Fase 1; gli ultimi due per l'archivio quotidiano, Q1-Q9):
 - Previous Runs API: valori previsti con 0..7 giorni di anticipo, archiviati
   da gennaio 2024 per la maggior parte dei modelli. Fonte del backtesting.
-- Forecast API: l'ultima corsa disponibile, per l'esercizio quotidiano.
+- Forecast API: l'ultima corsa disponibile, riserva dell'archivio quotidiano.
+- Single Runs API: una corsa precisa, con ora di emissione esatta.
+- Ensemble API: media, dispersione e membri dell'ensemble, anch'essi per corsa.
 
 Una richiesta riguarda un solo modello, così le chiavi della risposta non
 hanno suffissi di modello e un modello mancante non blocca gli altri.
@@ -28,6 +30,11 @@ from ..config import Location, Model
 
 PREVIOUS_RUNS_URL = "https://previous-runs-api.open-meteo.com/v1/forecast"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+SINGLE_RUNS_URL = "https://single-runs-api.open-meteo.com/v1/forecast"
+ENSEMBLE_URL = "https://ensemble-api.open-meteo.com/v1/ensemble"
+METADATA_URL = "https://api.open-meteo.com/data/{domain}/static/meta.json"
+SOURCE_SINGLE_RUNS = "open_meteo_single_runs"
+SOURCE_ENSEMBLE = "open_meteo_ensemble"
 SOURCE_PREVIOUS_RUNS = "open_meteo_previous_runs"
 SOURCE_FORECAST = "open_meteo_forecast"
 MAX_PREVIOUS_DAY = 7
@@ -55,6 +62,8 @@ class Request:
     source: str
     model_id: str
     location_id: str
+    # Membri dell'ensemble: Open-Meteo conta ognuno come una variabile in più.
+    members: int = 1
 
     def key(self) -> tuple:
         return (self.url, tuple(sorted(self.params.items())))
@@ -96,6 +105,26 @@ def forecast_request(location: Location, model: Model, variables: list[str], day
     return Request(FORECAST_URL, params, SOURCE_FORECAST, model.id, location.id)
 
 
+def single_run_request(location: Location, model: Model, variables: list[str], run: datetime,
+                       days: int = 8) -> Request:
+    params = _base_params(location, model) | {
+        "hourly": ",".join(variables),
+        "run": run.strftime("%Y-%m-%dT%H:%M"),
+        "forecast_days": str(days),
+    }
+    return Request(SINGLE_RUNS_URL, params, SOURCE_SINGLE_RUNS, model.id, location.id)
+
+
+def ensemble_request(location: Location, model: Model, hourly: list[str], run: datetime,
+                     members: int = 1, days: int = 8) -> Request:
+    params = _base_params(location, model) | {
+        "hourly": ",".join(hourly),
+        "run": run.strftime("%Y-%m-%dT%H:%M"),
+        "forecast_days": str(days),
+    }
+    return Request(ENSEMBLE_URL, params, SOURCE_ENSEMBLE, model.id, location.id, members)
+
+
 def estimated_call_weight(request: Request) -> float:
     """Stima del costo della richiesta nel conteggio di Open-Meteo.
 
@@ -103,7 +132,7 @@ def estimated_call_weight(request: Request) -> float:
     oltre 2 settimane di dati. La formula esatta non è pubblicata nella pagina
     dei termini: questa è una stima prudente (per eccesso).
     """
-    n_vars = len(request.params["hourly"].split(","))
+    n_vars = len(request.params["hourly"].split(",")) * request.members
     if "start_date" in request.params:
         days = (date.fromisoformat(request.params["end_date"])
                 - date.fromisoformat(request.params["start_date"])).days + 1
@@ -196,3 +225,69 @@ def parse_response(payload: dict, request: Request, model: Model,
     for col in ("issue_time", "available_time", "valid_time", "ingested_at"):
         df[col] = pd.to_datetime(df[col], utc=True)
     return df
+
+
+def _split_member(name: str) -> tuple[str, str]:
+    """``precipitation_member07`` -> (precipitation, 07); ``..._spread`` -> (..., spread)."""
+    base, marker, member = name.rpartition("_member")
+    if marker and member.isdigit():
+        return base, f"{int(member):02d}"
+    if name.endswith("_spread"):
+        return name.removesuffix("_spread"), "spread"
+    return name, ""
+
+
+def parse_run(payload: dict, request: Request, issue_time: datetime, issue_exact: bool,
+              available_time: datetime, available_exact: bool, downloaded_at: datetime,
+              download_id: str) -> pd.DataFrame:
+    """Righe della tabella ``forecast_runs`` da una risposta che riguarda una sola corsa.
+
+    Senza etichetta di membro il valore è il controllo ("00") se si sono
+    chiesti i membri, la media ("mean") se si è chiesta la dispersione.
+    """
+    if payload.get("error"):
+        raise OpenMeteoFormatError(f"Errore dalla fonte: {payload.get('reason')}")
+    hourly, units = payload.get("hourly"), payload.get("hourly_units")
+    if not isinstance(hourly, dict) or not isinstance(units, dict) or "time" not in hourly:
+        raise OpenMeteoFormatError("Risposta senza blocco 'hourly' o 'hourly_units'")
+    asked = request.params["hourly"].split(",")
+    missing = [v for v in asked if v not in hourly]
+    if missing:
+        raise OpenMeteoFormatError(f"Variabili assenti nella risposta: {missing[:5]}")
+    names = [n for n in hourly if n != "time"]
+    unlabelled = ""
+    if request.source == SOURCE_ENSEMBLE:
+        unlabelled = "00" if request.members > 1 else "mean"
+        if request.members > 1 and len(names) != len(asked) * request.members:
+            raise OpenMeteoFormatError(f"Membri attesi {request.members}, serie ricevute {len(names)}")
+
+    times = pd.to_datetime(pd.Series(hourly["time"], dtype="int64"), unit="s", utc=True)
+    if times.duplicated().any() or not times.is_monotonic_increasing:
+        raise OpenMeteoFormatError("Ore duplicate o non ordinate")
+    frames = []
+    for name in names:
+        variable, member = _split_member(name)
+        if name not in asked and variable not in asked:
+            raise OpenMeteoFormatError(f"Variabile inattesa: {name}")
+        unit_raw = units.get(name)
+        # La dispersione di una temperatura può essere espressa in kelvin: stessa ampiezza.
+        if member == "spread" and unit_raw == "K":
+            unit_raw = "°C"
+        if unit_raw not in UNIT_MAP:
+            raise OpenMeteoFormatError(f"Unità non riconosciuta per {name}: {unit_raw!r}")
+        if len(hourly[name]) != len(times):
+            raise OpenMeteoFormatError(f"Lunghezza incoerente per {name}")
+        unit, factor = UNIT_MAP[unit_raw]
+        frames.append(pd.DataFrame({
+            "valid_time": times, "value": pd.Series(hourly[name], dtype="float64") * factor,
+            "variable": variable, "unit": unit, "member": member or unlabelled}))
+    df = pd.concat(frames, ignore_index=True)
+    issue = pd.Timestamp(issue_time).tz_convert("UTC")
+    df = df[df["value"].notna() & (df["valid_time"] >= issue)].reset_index(drop=True)
+    downloaded = pd.Timestamp(downloaded_at).tz_convert("UTC")
+    return df.assign(
+        source=request.source, model_id=request.model_id, location_id=request.location_id,
+        issue_time=issue, issue_time_exact=issue_exact,
+        available_time=pd.Timestamp(available_time).tz_convert("UTC"), available_exact=available_exact,
+        lead_hours=(df["valid_time"] - issue).dt.total_seconds() / 3600,
+        download_id=download_id, ingested_at=downloaded)

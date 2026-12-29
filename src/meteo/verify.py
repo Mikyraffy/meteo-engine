@@ -7,7 +7,9 @@ Proposta approvata da Michele (20-21 dic 2026):
 - pioggia: accumulo di 24 ore a Ponte Felcino, giorno dalle 23 UTC alle 23
   UTC, solo giorni con tutte le 24 ore previste;
 - valori previsti impossibili riportati al limite fisico, con conteggio;
-- verifica della pressione rinviata (il riferimento osservato è il QNH);
+- pressione al livello del mare e umidità relativa osservate derivate dalle
+  misure della stessa ora e fonte (decisioni F2 e F3, 23 dic 2026), vedi
+  ``derive_observations``;
 - metriche: bias, MAE, RMSE, intervalli al 95% con bootstrap a blocchi di
   7 giorni; direzione con vento >= 2 m/s; pioggia: MAE, bias, eventi >= 1 mm.
 
@@ -25,13 +27,22 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
+from .accumulation import window_end
 from .clock import Clock
-from .config import Config
+from .config import Config, ConfigError
 from .qc import clip_forecast
 from .store import Store
 
 HOURLY_VARIABLES = ("temperature_2m", "dew_point_2m", "relative_humidity_2m", "wind_speed_10m",
-                    "wind_direction_10m")
+                    "wind_direction_10m", "pressure_msl")
+
+# Atmosfera standard ICAO (definizione del QNH) e formula di Magnus (OMM).
+_G, _RD, _LAPSE, _T0_STD, _P0_STD = 9.80665, 287.05, 0.0065, 288.15, 1013.25
+_KELVIN = 273.15
+# Il METAR riporta il QNH troncato all'hPa inferiore: in media mancano 0,5 hPa.
+# Verificato sui dati Meteostat 2024-2026 (Bolzano, Roma, Napoli, Venezia): i
+# valori con decimali superano di circa 0,5 hPa quelli METAR delle ore vicine.
+METAR_QNH_TRUNCATION_HPA = 0.5
 
 
 class ClosedPeriodError(ValueError):
@@ -54,6 +65,70 @@ def check_period(config: Config, start: datetime, end: datetime, allow_closed: b
     return p
 
 
+# ------------------------------------------------------------ grandezze derivate
+def relative_humidity(temperature_c, dew_point_c):
+    """Umidità relativa (%) da temperatura e punto di rugiada, formula di Magnus (OMM), al massimo 100."""
+    def vapour(t):
+        return np.exp(17.62 * t / (243.12 + t))
+    return np.minimum(100.0 * vapour(dew_point_c) / vapour(temperature_c), 100.0)
+
+
+def msl_from_qnh(qnh_hpa, temperature_c, elevation_m: float):
+    """Pressione al livello del mare (hPa) dal QNH.
+
+    Il QNH è ridotto con l'atmosfera standard: se ne ricava la pressione alla
+    stazione, che si riporta al livello del mare con la temperatura osservata e
+    il gradiente standard di 6,5 °C/km.
+    """
+    n = _RD * _LAPSE / _G
+    station = (qnh_hpa ** n - _P0_STD ** n * _LAPSE * elevation_m / _T0_STD) ** (1 / n)
+    mean_t = temperature_c + _KELVIN + _LAPSE * elevation_m / 2
+    return station * np.exp(_G * elevation_m / (_RD * mean_t))
+
+
+def derive_observations(obs: pd.DataFrame, elevation_m: float) -> pd.DataFrame:
+    """Aggiunge umidità relativa e pressione al livello del mare derivate.
+
+    Si combinano solo misure della stessa fonte e dello stesso istante. L'umidità
+    fornita dalla fonte viene tolta: previsioni e osservazioni usano la stessa
+    formula (F3).
+    """
+    obs = obs[obs["variable"] != "relative_humidity_2m"]
+    keys = ["source", "valid_time"]
+    timed = "available_time" in obs.columns
+
+    def series(variable: str, cols: list[str]) -> pd.DataFrame:
+        part = obs.loc[obs["variable"] == variable, keys + cols + (["available_time"] if timed else [])]
+        return part.drop_duplicates(subset=keys, keep="last").rename(columns={"value": variable})
+
+    def available(merged: pd.DataFrame) -> dict:
+        """La grandezza derivata si conosce quando si conoscono entrambe le misure."""
+        return {"available_time": merged[["available_time_x", "available_time_y"]].max(axis=1)} if timed else {}
+
+    t = series("temperature_2m", ["value"])
+    td = t.merge(series("dew_point_2m", ["value"]), on=keys)
+    rh = td[keys].assign(variable="relative_humidity_2m", unit="%",
+                         value=relative_humidity(td["temperature_2m"], td["dew_point_2m"]), **available(td))
+    q = t.merge(series("pressure_qnh", ["value", "origin"]), on=keys)
+    qnh = q["pressure_qnh"] + np.where(q["origin"] == "metar", METAR_QNH_TRUNCATION_HPA, 0.0)
+    msl = q[keys].assign(variable="pressure_msl", unit="hPa",
+                         value=msl_from_qnh(qnh, q["temperature_2m"], elevation_m), **available(q))
+    return pd.concat([obs] + [d for d in (rh, msl) if len(d)], ignore_index=True)
+
+
+def derive_forecasts(fc: pd.DataFrame) -> pd.DataFrame:
+    """Aggiunge l'umidità relativa prevista da temperatura e rugiada della stessa corsa."""
+    keys = ["source", "model_id", "issue_time", "valid_time", "lead_hours"]
+    t = fc.loc[fc["variable"] == "temperature_2m", keys + ["value"]]
+    td = fc.loc[fc["variable"] == "dew_point_2m", keys + ["value"]]
+    both = t.merge(td, on=keys, suffixes=("_t", "_td"))
+    if both.empty:
+        return fc
+    rh = both[keys].assign(variable="relative_humidity_2m", unit="%",
+                           value=relative_humidity(both["value_t"], both["value_td"]))
+    return pd.concat([fc[fc["variable"] != "relative_humidity_2m"], rh], ignore_index=True)
+
+
 # ------------------------------------------------------------------ coppie
 def _observations(store: Store, clock: Clock, location_id: str) -> pd.DataFrame:
     obs = store.read("observations", clock, where={"location_id": location_id})
@@ -64,7 +139,8 @@ def hourly_observations(obs: pd.DataFrame, rules: dict) -> pd.DataFrame:
     """Un valore per ora e variabile: Meteostat; dove manca, il METAR che Meteostat usa per quell'ora."""
     xs = rules["cross_source"]
     hourly = obs[(obs["source"] == xs["hourly_source"]) & obs["variable"].isin(HOURLY_VARIABLES)]
-    hourly = hourly[["valid_time", "variable", "value"]].assign(obs_source=xs["hourly_source"])
+    timed = ["available_time"] if "available_time" in obs.columns else []
+    hourly = hourly[["valid_time", "variable", "value", *timed]].assign(obs_source=xs["hourly_source"])
     metar = obs[(obs["source"] == xs["metar_source"]) & obs["variable"].isin(HOURLY_VARIABLES)]
     parts = [hourly]
     # Ordine di preferenza: H:20, poi (H-1):50 (coerente con il controllo qualità).
@@ -72,6 +148,7 @@ def hourly_observations(obs: pd.DataFrame, rules: dict) -> pd.DataFrame:
         m = metar[metar["valid_time"].dt.minute == minute]
         hour = m["valid_time"].dt.floor("h") + (pd.Timedelta(hours=1) if minute >= 30 else pd.Timedelta(0))
         parts.append(pd.DataFrame({"valid_time": hour, "variable": m["variable"], "value": m["value"],
+                                   **{c: m[c] for c in timed},
                                    "obs_source": f"{xs['metar_source']}:{minute:02d}"}))
     allobs = pd.concat(parts, ignore_index=True)
     return allobs.drop_duplicates(subset=["valid_time", "variable"], keep="first")
@@ -85,28 +162,23 @@ def hourly_pairs(forecasts: pd.DataFrame, obs_hourly: pd.DataFrame, period: Peri
     return pairs.rename(columns={"value_fc": "forecast", "value_obs": "observed"})
 
 
-def rain_day_end(valid_time: pd.Series, day_end_utc_hour: int) -> pd.Series:
-    """Chiusura del giorno pluviometrico a cui appartiene l'accumulo orario dell'ora H.
+def rain_pairs(forecasts: pd.DataFrame, rain: pd.DataFrame, period: Period,
+               hours: int, close_utc_hour: int) -> pd.DataFrame:
+    """Somma delle ore previste su ogni accumulo osservato, solo accumuli completi.
 
-    Il valore dell'ora H è l'accumulo dell'ora precedente: H appartiene al
-    giorno che termina alla prossima chiusura >= H.
+    Il valore previsto dell'ora H è l'accumulo dell'ora precedente: H appartiene
+    all'intervallo che termina alla prossima chiusura >= H.
     """
-    shift = pd.Timedelta(hours=24 - day_end_utc_hour)
-    return (valid_time + shift - pd.Timedelta(seconds=1)).dt.floor("D") + pd.Timedelta(hours=day_end_utc_hour)
-
-
-def daily_rain_pairs(forecasts: pd.DataFrame, rain: pd.DataFrame, period: Period,
-                     day_end_utc_hour: int) -> pd.DataFrame:
-    """Somma delle 24 ore previste sul giorno pluviometrico, solo giorni completi."""
     fc = forecasts[forecasts["variable"] == "precipitation"].copy()
-    fc["day_end"] = rain_day_end(fc["valid_time"], day_end_utc_hour)
+    fc["window_end"] = window_end(fc["valid_time"], hours, close_utc_hour)
     fc["lead_day"] = (fc["lead_hours"] // 24).astype(int)
-    daily = fc.groupby(["model_id", "lead_day", "day_end"]).agg(forecast=("value", "sum"), hours=("value", "size"))
-    daily = daily[daily["hours"] == 24].reset_index()
-    obs = rain[["valid_time", "value"]].rename(columns={"valid_time": "day_end", "value": "observed"})
-    pairs = daily.merge(obs, on="day_end", how="inner")
-    pairs = pairs[(pairs["day_end"] > period.start) & (pairs["day_end"] <= period.end)]
-    return pairs.assign(variable="precipitation_24h", valid_time=pairs["day_end"])
+    totals = fc.groupby(["model_id", "lead_day", "window_end"]).agg(forecast=("value", "sum"), n_hours=("value", "size"))
+    totals = totals[totals["n_hours"] == hours].reset_index()
+    variable = f"precipitation_{hours}h"
+    obs = rain.loc[rain["variable"] == variable, ["valid_time", "value"]]
+    pairs = totals.merge(obs.rename(columns={"valid_time": "window_end", "value": "observed"}), on="window_end")
+    pairs = pairs[(pairs["window_end"] > period.start) & (pairs["window_end"] <= period.end)]
+    return pairs.assign(variable=variable, valid_time=pairs["window_end"])
 
 
 # ----------------------------------------------------------------- metriche
@@ -114,7 +186,7 @@ def apply_exclusions(forecasts: pd.DataFrame, rules: list[dict]) -> tuple[pd.Dat
     """Toglie le previsioni escluse per decisione documentata (config [[verification.exclude]]).
 
     Ogni regola: model_id, variable, after_lead_hours (esclude lead_hours > soglia).
-    I giorni pluviometrici che restano incompleti vengono poi scartati da daily_rain_pairs.
+    I giorni pluviometrici che restano incompleti vengono poi scartati da rain_pairs.
     """
     removed: dict[str, int] = {}
     for r in rules:
@@ -204,75 +276,115 @@ def common_sample(pairs: pd.DataFrame, time_col: str = "valid_time", min_models:
 
 @dataclass
 class VerificationResult:
+    site_id: str
+    site_name: str
+    rain_station: str | None
     period: Period
     continuous: pd.DataFrame
     direction: pd.DataFrame
     rain: pd.DataFrame
     common: pd.DataFrame
     rain_common: pd.DataFrame
+    rain_6h: pd.DataFrame  # vuota dove il pluviometro dà solo totali giornalieri
+    rain_6h_common: pd.DataFrame
     clipped: dict
     obs_sources: dict
     excluded: dict
 
 
+def site_ids(config: Config) -> list[str]:
+    return [site["id"] for site in config.verification["site"]]
+
+
 def verify(config: Config, store: Store, clock: Clock, start: datetime, end: datetime,
-           allow_closed: bool = False, n_boot: int = 500) -> VerificationResult:
+           site_id: str = "perugia", allow_closed: bool = False, n_boot: int = 500) -> VerificationResult:
     period = check_period(config, start, end, allow_closed)
     vcfg = config.verification
+    site = next((s for s in vcfg["site"] if s["id"] == site_id), None)
+    if site is None:
+        raise ConfigError(f"Sito di verifica sconosciuto: {site_id}")
+    rules = list(vcfg.get("exclude", []))
     clipped: dict[str, int] = {}
+    excluded: dict[str, int] = {}
+
+    def prepare(fc: pd.DataFrame) -> pd.DataFrame:
+        fc, c = clip_forecast(fc)
+        fc, e = apply_exclusions(fc, rules)
+        for total, part in ((clipped, c), (excluded, e)):
+            for k, v in part.items():
+                total[k] = total.get(k, 0) + v
+        return fc
 
     # Si restringe al periodo e alle variabili confrontate PRIMA di limiti ed
     # esclusioni, così i conteggi del rapporto riguardano solo ciò che si verifica.
-    fc = store.read("forecasts", clock, where={"location_id": vcfg["hourly_location"]})
-    fc = fc[fc["variable"].isin(HOURLY_VARIABLES)
-            & (fc["valid_time"] >= period.start) & (fc["valid_time"] < period.end)]
-    fc, c1 = clip_forecast(fc)
-    rules = list(vcfg.get("exclude", []))
-    fc, e1 = apply_exclusions(fc, rules)
-    obs = _observations(store, clock, vcfg["hourly_location"])
-    obs_h = hourly_observations(obs, config.qc)
-    pairs = hourly_pairs(fc, obs_h, period)
+    continuous = direction = common = pd.DataFrame()
+    obs_sources: dict = {}
+    if "hourly" in site:
+        loc = config.location(site["hourly"])
+        fc = store.read("forecasts", clock, where={"location_id": loc.id})
+        fc = fc[fc["variable"].isin(HOURLY_VARIABLES)
+                & (fc["valid_time"] >= period.start) & (fc["valid_time"] < period.end)]
+        fc = derive_forecasts(prepare(fc))
+        obs_h = hourly_observations(derive_observations(_observations(store, clock, loc.id), loc.elevation_m),
+                                    config.qc)
+        pairs = hourly_pairs(fc, obs_h, period)
+        continuous = continuous_metrics(pairs, n_boot=n_boot)
+        direction = direction_metrics(pairs, obs_h)
+        common = continuous_metrics(common_sample(pairs[pairs["variable"] != "wind_direction_10m"]), n_boot=n_boot)
+        if len(pairs):
+            obs_sources = pairs.groupby(["variable", "obs_source"]).size().to_dict()
 
-    day_end_hour = int(config.regione_umbria["day_end_utc_hour"])
-    rain_fc = store.read("forecasts", clock, where={"location_id": vcfg["rain_location"]})
-    rain_fc = rain_fc[rain_fc["variable"] == "precipitation"]
-    rain_day = rain_day_end(rain_fc["valid_time"], day_end_hour)
-    rain_fc = rain_fc[(rain_day > period.start) & (rain_day <= period.end)]
-    rain_fc, c2 = clip_forecast(rain_fc)
-    rain_fc, e2 = apply_exclusions(rain_fc, rules)
-    rain_obs = _observations(store, clock, vcfg["rain_location"])
-    rain_obs = rain_obs[rain_obs["variable"] == "precipitation_24h"]
-    rpairs = daily_rain_pairs(rain_fc, rain_obs, period, day_end_hour)
-    for d in (c1, c2):
-        for k, v in d.items():
-            clipped[k] = clipped.get(k, 0) + v
-    excluded: dict[str, int] = {}
-    for d in (e1, e2):
-        for k, v in d.items():
-            excluded[k] = excluded.get(k, 0) + v
+    rain = rain_common = rain_6h = rain_6h_common = pd.DataFrame()
+    if "rain" in site:
+        day_end_hour = int(config.regione_umbria["day_end_utc_hour"])
+        rain_fc = store.read("forecasts", clock, where={"location_id": site["rain"]})
+        rain_fc = rain_fc[rain_fc["variable"] == "precipitation"]
+        rain_obs = _observations(store, clock, site["rain"])
+        # Intervalli: ore -> ora UTC di chiusura. Le 6 ore solo dove sono osservate (F4).
+        windows = {24: day_end_hour}
+        if (rain_obs["variable"] == "precipitation_6h").any():
+            windows[6] = 0
+        in_period = pd.Series(False, index=rain_fc.index)
+        for hours, close in windows.items():
+            end_time = window_end(rain_fc["valid_time"], hours, close)
+            in_period |= (end_time > period.start) & (end_time <= period.end)
+        rain_fc = prepare(rain_fc[in_period])
+        rpairs = {h: rain_pairs(rain_fc, rain_obs, period, h, close) for h, close in windows.items()}
+        rain, rain_common = rain_metrics(rpairs[24]), rain_metrics(common_sample(rpairs[24]))
+        if 6 in rpairs:
+            rain_6h, rain_6h_common = rain_metrics(rpairs[6]), rain_metrics(common_sample(rpairs[6]))
 
     return VerificationResult(
-        period=period,
-        continuous=continuous_metrics(pairs, n_boot=n_boot),
-        direction=direction_metrics(pairs, obs_h),
-        rain=rain_metrics(rpairs),
-        common=continuous_metrics(common_sample(pairs[pairs["variable"] != "wind_direction_10m"]), n_boot=n_boot),
-        rain_common=rain_metrics(common_sample(rpairs)),
-        clipped=clipped,
-        excluded=excluded,
-        obs_sources=pairs.groupby(["variable", "obs_source"]).size().to_dict() if len(pairs) else {},
+        site_id=site_id,
+        site_name=config.location(site.get("hourly") or site["rain"]).name,
+        rain_station=config.location(site["rain"]).station_name if "rain" in site else None,
+        period=period, continuous=continuous, direction=direction, rain=rain, common=common,
+        rain_common=rain_common, rain_6h=rain_6h, rain_6h_common=rain_6h_common, clipped=clipped, excluded=excluded, obs_sources=obs_sources,
     )
+
+
+def _rain_table(metrics: pd.DataFrame, unit: str) -> list[str]:
+    if metrics.empty:
+        return ["Nessuna coppia.", ""]
+    lines = [f"| Modello | Giorno | {unit} | Bias (mm) | MAE (mm) | Eventi prev./oss. | Successi | Falsi allarmi | Mancati | Errore sì/no |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for _, r in metrics.sort_values(["lead_day", "mae"]).iterrows():
+        lines.append(f"| {r.model_id} | G{r.lead_day} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | "
+                     f"{r.freq_prevista:.0%}/{r.freq_osservata:.0%} | {r.successi} | {r.falsi_allarmi} | "
+                     f"{r.mancati} | {r.brier_si_no:.3f} |")
+    return lines + [""]
 
 
 def render_markdown(res: VerificationResult, generated: datetime) -> str:
     p = res.period
-    lines = [f"# Verifica dei modelli a Perugia: {p.start:%Y-%m-%d} - {(p.end - pd.Timedelta(days=1)):%Y-%m-%d}", "",
+    lines = [f"# Verifica dei modelli a {res.site_name}: {p.start:%Y-%m-%d} - {(p.end - pd.Timedelta(days=1)):%Y-%m-%d}", "",
              f"Generato il {generated:%Y-%m-%d %H:%M} UTC. Solo osservazioni con etichetta `valid` (qc-v1).",
              "Errore = previsto - osservato. Tra parentesi l'intervallo al 95% (bootstrap a blocchi di 7 giorni).",
              "Queste sono le prestazioni dei singoli modelli nel periodo di avvio: nessun confronto con un sistema",
              "combinato, che non esiste ancora.", ""]
     names = {"temperature_2m": "Temperatura (°C)", "wind_speed_10m": "Velocità del vento (m/s)",
-             "dew_point_2m": "Punto di rugiada (°C)", "relative_humidity_2m": "Umidità relativa (%)"}
+             "dew_point_2m": "Punto di rugiada (°C)", "relative_humidity_2m": "Umidità relativa (%)",
+             "pressure_msl": "Pressione al livello del mare (hPa)"}
     c = res.continuous
     for variable, title in names.items():
         sub = c[c["variable"] == variable] if len(c) else c
@@ -291,11 +403,11 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
               "della metà delle coppie del più completo). Solo qui le differenze tra modelli sono confrontabili;",
               "se gli intervalli al 95% si sovrappongono, la differenza non è dimostrata.", ""]
     cm = res.common
-    if cm is None or cm.empty:
+    if cm.empty and res.rain_common.empty:
         lines += ["Campione comune non disponibile.", ""]
     else:
         for variable, title in names.items():
-            sub = cm[cm["variable"] == variable]
+            sub = cm[cm["variable"] == variable] if len(cm) else cm
             if sub.empty:
                 continue
             lines += [f"### {title}", "", "| Giorno | Modello | Ore comuni | Bias | MAE | RMSE |",
@@ -304,9 +416,11 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
                 ci = "" if np.isnan(r.rmse_lo) else f" ({r.rmse_lo:.2f}-{r.rmse_hi:.2f})"
                 lines.append(f"| G{r.lead_day} | {r.model_id} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | {r.rmse:.2f}{ci} |")
             lines.append("")
-        rc = res.rain_common
-        if rc is not None and not rc.empty:
-            lines += ["### Pioggia 24 h (giorni comuni)", "", "| Giorno | Modello | Giorni | Bias | MAE | Errore sì/no |",
+        for title, unit, rc in (("Pioggia 24 h (giorni comuni)", "Giorni", res.rain_common),
+                                ("Pioggia 6 h (intervalli comuni)", "Intervalli", res.rain_6h_common)):
+            if rc.empty:
+                continue
+            lines += [f"### {title}", "", f"| Giorno | Modello | {unit} | Bias | MAE | Errore sì/no |",
                       "| --- | --- | --- | --- | --- | --- |"]
             for _, r in rc.sort_values(["lead_day", "mae"]).iterrows():
                 lines.append(f"| G{r.lead_day} | {r.model_id} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | {r.brier_si_no:.3f} |")
@@ -319,22 +433,22 @@ def render_markdown(res: VerificationResult, generated: datetime) -> str:
         for _, r in res.direction.sort_values(["lead_day", "errore_angolare_medio"]).iterrows():
             lines.append(f"| {r.model_id} | G{r.lead_day} | {r.n} | {r.errore_angolare_medio:.0f} |")
         lines.append("")
-    lines += ["## Pioggia in 24 ore a Ponte Felcino (giorno 23-23 UTC, soglia evento 1 mm)", ""]
-    if res.rain.empty:
-        lines += ["Nessuna coppia.", ""]
+    lines += [f"## Pioggia in 24 ore, stazione {res.rain_station or 'assente'} (giorno 23-23 UTC, soglia evento 1 mm)", ""]
+    if res.rain_station is None:
+        lines += ["Nessun pluviometro configurato: pioggia non verificata.", ""]
     else:
-        lines += ["| Modello | Giorno | Giorni | Bias (mm) | MAE (mm) | Eventi prev./oss. | Successi | Falsi allarmi | Mancati | Errore sì/no |",
-                  "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
-        for _, r in res.rain.sort_values(["lead_day", "mae"]).iterrows():
-            lines.append(f"| {r.model_id} | G{r.lead_day} | {r.n} | {r.bias:+.2f} | {r.mae:.2f} | "
-                         f"{r.freq_prevista:.0%}/{r.freq_osservata:.0%} | {r.successi} | {r.falsi_allarmi} | "
-                         f"{r.mancati} | {r.brier_si_no:.3f} |")
-        lines.append("")
+        lines += _rain_table(res.rain, "Giorni")
+    if not res.rain_6h.empty:
+        lines += ["## Pioggia in 6 ore (00, 06, 12, 18 UTC, soglia evento 1 mm)", ""]
+        lines += _rain_table(res.rain_6h, "Intervalli")
     lines += ["## Note", "",
               f"- Valori previsti riportati al limite fisico (nel periodo e nelle variabili confrontate): {res.clipped or 'nessuno'}.",
               f"- Previsioni escluse per decisione documentata (valori orari tolti nel periodo): {res.excluded or 'nessuna'}.",
               f"- Origine delle osservazioni orarie: {res.obs_sources or 'nessuna'}.",
-              "- Pressione non verificata: il riferimento osservato è il QNH (verifica rinviata).",
+              "- Pressione osservata ricavata da QNH, quota e temperatura della stessa ora; ai QNH da METAR, troncati",
+              "  all'hPa, si aggiungono 0,5 hPa. I modelli riducono la pressione al livello del mare con metodi propri.",
+              "- Umidità relativa calcolata da temperatura e punto di rugiada con la stessa formula per previsioni e",
+              "  osservazioni; dai METAR al grado intero l'osservazione ha qualche punto percentuale di incertezza.",
               "- Temperatura e punto di rugiada osservati sono al grado intero: l'arrotondamento aggiunge",
               "  circa 0,3 °C all'RMSE di ogni modello."]
     return "\n".join(lines) + "\n"

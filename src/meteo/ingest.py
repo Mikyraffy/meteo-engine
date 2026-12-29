@@ -25,6 +25,7 @@ from .clock import Clock
 from .config import Config
 from .sources import meteostat as ms
 from .sources import ogimet as og
+from .sources import rain_networks as rn
 from .sources import umbria as um
 from .sources import open_meteo as om
 from .store import Store
@@ -40,6 +41,10 @@ class QuotaExhausted(RuntimeError):
 
 class DownloadFailed(RuntimeError):
     """La fonte non ha risposto correttamente dopo tutti i tentativi."""
+
+
+class SourceUnreachable(DownloadFailed):
+    """La fonte non risponde (rete o server): inutile insistere con altre richieste."""
 
 
 # --------------------------------------------------------------------- quota
@@ -106,8 +111,8 @@ class Downloader:
     wall_clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     retry_waits: tuple[float, ...] = RETRY_WAITS_SECONDS
 
-    def _log(self, row: dict) -> None:
-        frame = pd.DataFrame([row])
+    def _log(self, *rows: dict) -> None:
+        frame = pd.DataFrame(rows)
         for col in ("started_at", "finished_at"):
             frame[col] = pd.to_datetime(frame[col], utc=True)
         frame["http_status"] = frame["http_status"].astype("Int32")
@@ -154,13 +159,25 @@ class Downloader:
             return payload, download_id, finished
 
         self._log_failure(download_id, request, started, None, last_error)
-        raise DownloadFailed(f"Fonte non raggiungibile dopo {len(self.retry_waits) + 1} tentativi: {last_error}")
+        raise SourceUnreachable(f"Fonte non raggiungibile dopo {len(self.retry_waits) + 1} tentativi: {last_error}")
 
     def complete(self, status: str, rows: int, message: str = "") -> None:
         """Chiude il download in corso nel log, dopo la normalizzazione."""
         download_id, request, started, finished, http, sha, raw_path = self._pending
         self._log_row(download_id, request, started, finished, status, http, rows, sha, raw_path, message)
         self._pending = None
+
+    def hold(self) -> tuple:
+        """Mette da parte il download in corso: si registra poi con ``complete_many``."""
+        pending, self._pending = self._pending, None
+        return pending
+
+    def complete_many(self, held: list[tuple], status: str, rows: list[int], message: str = "") -> None:
+        """Registra insieme più download, con un solo file di log."""
+        if held:
+            self._log(*(self._row(download_id, request, started, finished, status, http, n, sha, raw_path, message)
+                        for (download_id, request, started, finished, http, sha, raw_path), n
+                        in zip(held, rows, strict=True)))
 
     def _save_raw(self, download_id: str, body: bytes, when: datetime) -> tuple[str, str]:
         folder = self.raw_dir / "open_meteo" / when.strftime("%Y-%m-%d")
@@ -172,8 +189,12 @@ class Downloader:
     def _log_failure(self, download_id, request, started, http, message) -> None:
         self._log_row(download_id, request, started, self.wall_clock(), "error", http, 0, "", "", message)
 
-    def _log_row(self, download_id, request, started, finished, status, http, rows, sha, raw_path, message):
-        self._log({
+    def _log_row(self, *fields) -> None:
+        self._log(self._row(*fields))
+
+    @staticmethod
+    def _row(download_id, request, started, finished, status, http, rows, sha, raw_path, message) -> dict:
+        return {
             "download_id": download_id,
             "source": request.source,
             "request_hash": request_hash(request),
@@ -186,7 +207,7 @@ class Downloader:
             "raw_sha256": sha,
             "raw_path": raw_path,
             "message": message,
-        })
+        }
 
 
 # --------------------------------------------------------------- operations
@@ -245,10 +266,10 @@ def import_history(config: Config, store: Store, clock: Clock, downloader: Downl
     end = min(end, (clock.now - timedelta(days=1)).date())
     locations = [config.location(i) for i in location_ids] if location_ids else list(config.active_locations)
     models = [config.model(i) for i in model_ids] if model_ids else list(config.models)
-    variables = list(config.parameters)
     done = _done_hashes(store, clock)
     summary = IngestSummary()
     for loc in locations:
+        variables = config.variables_for(loc)
         for model in models:
             for a, b in _month_chunks(start, end):
                 request = om.previous_runs_request(loc, model, variables, a, b)
@@ -261,22 +282,6 @@ def import_history(config: Config, store: Store, clock: Clock, downloader: Downl
                     summary.stopped_for_quota = True
                     summary.messages.append(str(exc))
                     return summary
-    return summary
-
-
-def update_forecasts(config: Config, store: Store, clock: Clock, downloader: Downloader) -> IngestSummary:
-    """Scarica l'ultima corsa di ogni modello per le località attive."""
-    variables = list(config.parameters)
-    summary = IngestSummary()
-    for loc in config.active_locations:
-        for model in config.models:
-            request = om.forecast_request(loc, model, variables)
-            try:
-                _ingest_one(downloader, store, request, model, variables, summary)
-            except QuotaExhausted as exc:
-                summary.stopped_for_quota = True
-                summary.messages.append(str(exc))
-                return summary
     return summary
 
 
@@ -521,8 +526,78 @@ def import_regional_rain(config: Config, store: Store, clock: Clock, fetcher: Fi
     return summary
 
 
+def import_rain_networks(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
+                         start_year: int | None = None) -> ObservationSummary:
+    """Pioggia a 6 e 24 ore dalle reti con dati orari o più fitti (Milano, Bolzano, Bari, Roma, Bologna)."""
+    cfg = config.rain_networks
+    start_year = start_year or int(cfg["start_year"])
+    settle = timedelta(days=int(cfg["settle_days"]))
+    last_ok = _last_ok_downloads(store, clock)
+    columns = store._schema("observations").column_names
+    summary = ObservationSummary()
+    for loc in config.locations:
+        if loc.station_source not in rn.SOURCES or not loc.station_id:
+            continue
+        seen: set = set()  # accumuli già letti in questa esecuzione: vale il primo (archivio)
+        requests_ = rn.requests_for(loc.station_source, loc.station_id, loc.id, start_year, clock.now)
+
+        def settled(request: rn.Request) -> bool:
+            fetched = last_ok.get(request_hash(request))
+            closed_at = datetime.combine(request.end, datetime.min.time(), UTC) + settle
+            return fetched is not None and fetched.to_pydatetime() >= closed_at
+
+        todo = [i for i, request in enumerate(requests_) if not settled(request)]
+        if loc.station_source in rn.FIXED_FILES:
+            # Serve anche il file precedente, per gli accumuli a cavallo dei due.
+            todo = sorted(set(todo) | {i - 1 for i in todo if i > 0})
+        summary.files_skipped_cached += len(requests_) - len(todo)
+        tails: dict[int, pd.DataFrame | None] = {}
+        for i in todo:
+            request = requests_[i]
+            label = f"{loc.id} {request.start:%Y-%m} {request.dataset}".strip()
+            try:
+                body, download_id, finished, _ = fetcher.fetch(request, rn.SUFFIX[request.source])
+            except DownloadFailed as exc:
+                summary.failed += 1
+                summary.messages.append(f"{label}: {exc}")
+                continue
+            if body is None:
+                # Non si segna "ok": un anno del Lazio può uscire più tardi e va richiesto di nuovo.
+                fetcher.complete("error", 0, "risorsa non trovata (404)")
+                if request.source == rn.LAZIO:
+                    summary.files_missing += 1
+                else:
+                    summary.failed += 1
+                summary.messages.append(f"{label}: risorsa non trovata (404)")
+                continue
+            summary.files_downloaded += 1
+            try:
+                df, stats = rn.parse(body, request, clock.now, finished, download_id,
+                                     int(config.regione_umbria["day_end_utc_hour"]),
+                                     float(cfg["availability_days"][request.source]),
+                                     previous=tails.get(i - 1))
+            except rn.RainFormatError as exc:
+                fetcher.complete("quarantined", 0, str(exc))
+                summary.quarantined += 1
+                summary.messages.append(f"{label}: in quarantena: {exc}")
+                continue
+            if request.source in rn.FIXED_FILES:
+                tails[i] = stats.tail
+            keys = list(zip(df["variable"], df["valid_time"]))
+            df = df[[k not in seen for k in keys]]
+            seen.update(keys)
+            df = _only_new_or_revised(store, clock, df, request.source)
+            written = store.write("observations", df[columns]).rows_written if len(df) else 0
+            note = (f"misure {stats.rows}, scartate {stats.discarded}, in conflitto {stats.conflicting}, "
+                    f"accumuli completi 6 h {stats.windows[6]}, 24 h {stats.windows[24]}")
+            fetcher.complete("ok", written, note)
+            summary.rows_written += written
+            summary.messages.append(f"{label}: {note}")
+    return summary
+
+
 def import_metar(config: Config, store: Store, clock: Clock, fetcher: FileFetcher,
-                 start: date | None = None) -> ObservationSummary:
+                 start: date | None = None, location_ids: list[str] | None = None) -> ObservationSummary:
     """METAR da OGIMET, un mese per richiesta, con pause lunghe tra le richieste."""
     cfg = config.ogimet
     start = start or date.fromisoformat(cfg["start_date"])
@@ -532,7 +607,7 @@ def import_metar(config: Config, store: Store, clock: Clock, fetcher: FileFetche
     columns = store._schema("observations").column_names
     summary = ObservationSummary()
     first_request = True
-    for loc_id in cfg["locations"]:
+    for loc_id in location_ids or cfg["locations"]:
         loc = config.location(loc_id)
         if not loc.station_icao:
             summary.messages.append(f"{loc.id}: codice ICAO mancante")

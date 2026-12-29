@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from meteo.clock import Clock
-from meteo.ingest import CallBudget, Downloader, QuotaExhausted, import_history, update_forecasts
+from meteo.ingest import CallBudget, Downloader, QuotaExhausted, import_history
 from meteo.sources import open_meteo as om
 
 from om_fixtures import payload_for
@@ -111,13 +111,3 @@ def test_budget_locale_rispetta_il_margine(tmp_path):
     b2.record(479, now)
     assert b2.check(2, now + 1) == 60.0
     assert b2.check(2, now + 61) == 0.0
-
-
-def test_update_previsioni_correnti(config, store):
-    session = FakeSession()
-    dl = make_downloader(config, store, session)
-    s = update_forecasts(config, store, Clock.at(NOW), dl)
-    assert s.requests_done == len(config.models) * len(config.active_locations)
-    df = store.read("forecasts", Clock.at(NOW))
-    assert (df["available_time"] == NOW).all()
-    assert (df["lead_hours"] >= 0).all()
